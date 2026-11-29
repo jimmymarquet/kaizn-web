@@ -81,6 +81,10 @@ nav.tabs button.on{color:var(--lime)}
 .undo{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(150px + env(safe-area-inset-bottom,0px));background:var(--fg);color:var(--ink);padding:6px 6px 6px 16px;border-radius:12px;font-weight:700;font-size:13px;z-index:31;display:flex;align-items:center;gap:12px;box-shadow:0 8px 24px rgba(0,0,0,.4)}.undo[hidden]{display:none}.undo button{min-height:36px;padding:0 12px;border-radius:9px;background:var(--ink);color:var(--lime);font-weight:700}
 .quote{position:relative;gap:6px;padding:16px 16px 14px 18px;border-left:3px solid var(--lime)}.qmark{position:absolute;right:12px;top:-6px;font-family:var(--display);font-size:64px;line-height:1;color:var(--lime);opacity:.25}.qtxt{font-family:var(--display);font-weight:700;font-size:17px;line-height:1.35;padding-right:18px}
 #rest{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom,0px));width:min(456px,calc(100% - 24px));z-index:6}#rest .card{box-shadow:0 10px 30px rgba(0,0,0,.6);border:1px solid var(--line2)}
+.card[data-swipe="ex"]{position:relative;overflow:hidden}.card.alldone{border:1.5px solid var(--lime)}
+.punch{animation:punch .55s cubic-bezier(.2,1.6,.4,1)}@keyframes punch{0%{transform:scale(1)}30%{transform:scale(1.035);box-shadow:0 0 0 3px var(--lime),0 0 46px rgba(198,242,78,.55)}100%{transform:scale(1);box-shadow:none}}
+.burst{position:absolute;left:50%;top:45%;width:0;height:0;pointer-events:none;z-index:3}.burst i{position:absolute;width:9px;height:9px;border-radius:2px;background:var(--c);animation:boom .95s cubic-bezier(.1,.8,.3,1) forwards}@keyframes boom{0%{transform:translate(0,0) scale(1.2);opacity:1}100%{transform:translate(var(--x),var(--y)) rotate(var(--r)) scale(.3);opacity:0}}
+.stamp{position:absolute;left:50%;top:42%;font-family:var(--display);font-weight:700;font-size:30px;color:var(--ink);background:var(--lime);padding:6px 18px;border-radius:12px;z-index:4;white-space:nowrap;pointer-events:none;box-shadow:0 10px 30px rgba(0,0,0,.5);animation:stamp 1.4s ease-out forwards}@keyframes stamp{0%{transform:translate(-50%,-50%) rotate(-8deg) scale(2.6);opacity:0}14%{transform:translate(-50%,-50%) rotate(-8deg) scale(.92);opacity:1}22%{transform:translate(-50%,-50%) rotate(-8deg) scale(1)}78%{opacity:1}100%{opacity:0;transform:translate(-50%,-50%) rotate(-8deg) scale(1)}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
 </head>
@@ -655,7 +659,8 @@ function vSession() {
   const entries = s.entries.map((e, ei) => {
     const ex = exById(e.exId); const lp = lastPerf(e.exId); const pr = prOf(e.exId); let n = 0;
     const opts = e.opts || [e.exId]; const cur = e.cur || 0; const nx = e.ss && s.entries[ei + 1] ? exById(s.entries[ei + 1].exId) : null; const inSS = !!nx || (ei > 0 && !!s.entries[ei - 1].ss);
-    return '<div class="card" data-swipe="ex" data-e="' + ei + '"' + (inSS ? ' style="border-left:3px solid var(--lime)"' : '') + '>' +
+    const allDone = e.sets.length > 0 && e.sets.every((x) => x.done);
+    return '<div class="card' + (allDone ? ' alldone' : '') + '" data-swipe="ex" data-e="' + ei + '"' + (inSS ? ' style="border-left:3px solid var(--lime)"' : '') + '>' +
       '<div class="row between" style="gap:8px"><div class="row" style="gap:6px" role="tablist" aria-label="Exercice prévu et remplacements"><span class="exnum" style="font-size:22px;margin-right:4px">' + (ei + 1) + '</span>' + opts.map((o, k) => '<button class="optn' + (k === cur ? ' on' : '') + '" role="tab" aria-selected="' + (k === cur) + '" aria-label="Option ' + 'ABCD'[k] + ' : ' + esc(exById(o).name) + '" data-a="optSel" data-e="' + ei + '" data-k="' + k + '">' + 'ABCD'[k] + '</button>').join('') + (opts.length < 4 ? '<button class="optn add" aria-label="Ajouter un exercice de remplacement" data-a="pickEx" data-for="salt" data-e="' + ei + '">+</button>' : '') + '</div>' +
       '<div class="row" style="gap:6px;flex-shrink:0"><button class="btn sm ghost" style="width:36px;padding:0" aria-label="Machine prise ? Remplacer l’exercice" data-a="swap" data-i="' + ei + '">' + ico('swap', 16) + '</button><button class="btn sm ghost" style="width:36px;padding:0" aria-label="Options de l’exercice" data-a="exMenu" data-i="' + ei + '">' + ico('dots', 18, 3) + '</button></div></div>' +
       '<div style="display:flex;gap:10px;align-items:center;min-width:0"><button class="photo" style="width:48px;height:48px;flex-shrink:0;padding:0" aria-label="Photo de ' + esc(ex.name) + '" data-a="exInfo" data-id="' + ex.id + '">' + thumb(ex, 32) + '</button><div style="min-width:0"><div class="big" style="font-size:17px">' + esc(ex.name) + (inSS ? ' <span class="sstag">SS</span>' : '') + '</div><div class="xs muted">' + e.target + (nx ? ' · enchaîne avec ' + esc(nx.name) : '') + '</div></div></div>' +
@@ -1048,12 +1053,12 @@ const A = {
   exWarm: () => { const e = S.session.entries[sheet.i]; const top = +(e.sets.find((x) => x.type === 'N') || {}).kg || 0; if (!top) { toast('Indique d’abord une charge de travail'); return; } e.sets = e.sets.filter((x) => x.type !== 'W'); [[0.4, 10], [0.6, 6], [0.8, 3]].reverse().forEach((p) => e.sets.unshift({ type: 'W', kg: Math.round(top * p[0] / 2.5) * 2.5, reps: p[1], done: false })); sheet = null; save(); render(); toast('3 séries d’échauffement ajoutées'); },
   exDel: () => { S.session.entries.splice(sheet.i, 1); sheet = null; save(); render(); },
   addSet: (d) => { const sets = S.session.entries[+d.e].sets; const w = sets.filter((x) => x.type !== 'W'); const last = w[w.length - 1] || sets[sets.length - 1]; sets.push({ type: last && last.type !== 'W' ? last.type : 'N', kg: last ? last.kg : '', reps: '', done: false, tr: last ? last.tr || '' : '', trpe: last ? last.trpe || '' : '' }); save(); render(); },
-  done: (d) => { const ei = +d.e, si = +d.s; const e = S.session.entries[ei]; const x = e.sets[si]; if (!x.done && !x.reps) { const p = parseReps(x.tr) || [e.repMin || 8]; x.reps = p[0]; } x.done = !x.done;
+  done: (d) => { const ei = +d.e, si = +d.s; const e = S.session.entries[ei]; const x = e.sets[si]; const wasAll = e.sets.every((y) => y.done); if (!x.done && !x.reps) { const p = parseReps(x.tr) || [e.repMin || 8]; x.reps = p[0]; } x.done = !x.done;
     if (x.done) { const nextSet = e.sets[si + 1]; const nxt = e.ss && S.session.entries[ei + 1]; let r = restOf(e); let msg = '';
       if (nextSet && nextSet.type === 'D') { r = 0; msg = 'Drop set : baisse la charge et enchaîne sans repos'; } else if (nextSet && (nextSet.type === 'R' || nextSet.type === 'M')) { r = 15; msg = (nextSet.type === 'R' ? 'Rest-pause' : 'Myo-reps') + ' : 15 s et tu reprends'; } else if (nxt) { r = 0; msg = 'Superset : enchaîne avec ' + exById(nxt.exId).name; }
       if (r > 0) { S.session.restTotal = r; S.session.restEnd = Date.now() + r * 1000; restNative(exById(e.exId).name); } else { S.session.restEnd = 0; if (NATIVE) try { window.KaiznNative.cancelRest(); } catch (er) { /* ignore */ } }
       if (msg) toast(msg); }
-    save(); render(); },
+    save(); render(); if (!wasAll && e.sets.every((y) => y.done)) punch(ei); },
   restAdj: (d) => { S.session.restEnd += +d.d * 1000; S.session.restTotal = Math.max(15, S.session.restTotal + +d.d); restNative(); tick(); },
   restSkip: () => { S.session.restEnd = 0; $('#rest').innerHTML = ''; if (NATIVE) try { window.KaiznNative.cancelRest(); } catch (e) { /* ignore */ } },
   finish: () => { sheet = { k: 'finish', rpe: 0 }; renderSheet(); },
@@ -1093,6 +1098,19 @@ document.addEventListener('click', (ev) => {
   if (t.classList.contains('sheet-bg') && ev.target.closest('[data-stop]')) return;
   const fn = A[t.dataset.a]; if (fn) { ev.preventDefault(); fn(t.dataset); }
 });
+/* ---------- punch when an exercise is finished ---------- */
+const PUNCH = ['EXO VALIDÉ !', 'ÉCRASÉ !', 'BOOM !', 'ET UN DE PLUS !', 'MACHINE !'];
+function punch(ei) {
+  const c = document.querySelector('[data-swipe="ex"][data-e="' + ei + '"]'); if (!c) return;
+  c.classList.remove('punch'); void c.offsetWidth; c.classList.add('punch');
+  const cols = ['#C6F24E', '#FF9F43', '#F2F3F5', '#5AD8B0']; let h = '';
+  for (let i = 0; i < 22; i++) { const a = Math.PI * 2 * i / 22 + Math.random() * 0.3; const r = 90 + Math.random() * 110; h += '<i style="--c:' + cols[i % 4] + ';--x:' + Math.round(Math.cos(a) * r) + 'px;--y:' + Math.round(Math.sin(a) * r) + 'px;--r:' + Math.round(Math.random() * 540) + 'deg"></i>'; }
+  const b = document.createElement('div'); b.className = 'burst'; b.setAttribute('aria-hidden', 'true'); b.innerHTML = h; c.appendChild(b);
+  const st = document.createElement('div'); st.className = 'stamp'; st.setAttribute('role', 'status'); st.textContent = PUNCH[Math.floor(Math.random() * PUNCH.length)]; c.appendChild(st);
+  if (navigator.vibrate) { try { navigator.vibrate([40, 50, 90]); } catch (er) { /* not supported */ } }
+  setTimeout(() => { b.remove(); st.remove(); c.classList.remove('punch'); }, 1500);
+}
+
 /* ---------- swipe left to delete ---------- */
 function showUndo(msg) { let el = $('#undo'); if (!el) { el = document.createElement('div'); el.id = 'undo'; el.className = 'undo'; el.setAttribute('role', 'status'); document.body.appendChild(el); } el.innerHTML = '<span>' + esc(msg) + '</span><button data-a="undo">Annuler</button>'; el.hidden = false; clearTimeout(undoT); undoT = setTimeout(() => { el.hidden = true; undoSnap = null; }, 5000); }
 function swipeDel(d) {
