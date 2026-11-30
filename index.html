@@ -267,7 +267,7 @@ function ensureNew(s) {
   s.ui = s.ui || { view: 'today', openF: {} }; s.ui.openF = s.ui.openF || {};
   s.prefs = s.prefs || { wake: '07:00', bed: '23:00', trainDays: [0, 1, 3, 4], trainTime: '18:30', trainDur: 75, notif: { weigh: true, meals: true, supp: true, train: true, rest: true, water: false }, lastBackup: null };
   s.water = s.water || {}; s.suppLog = s.suppLog || {}; s.photos = s.photos || []; s.favMeals = s.favMeals || []; s.myFoods = s.myFoods || []; s.meas = s.meas || [];
-  s.checkin = s.checkin || {}; s.eng = s.eng || {}; s.eng.th = s.eng.th || { mod: 35, high: 55, days: 3 }; s.eng.lm = s.eng.lm || {}; s.quotes = s.quotes || DEFAULT_QUOTES.slice(); s.goals = s.goals || [];
+  s.checkin = s.checkin || {}; s.progLog = s.progLog || []; s.eng = s.eng || {}; s.eng.th = s.eng.th || { mod: 35, high: 55, days: 3 }; s.eng.lm = s.eng.lm || {}; s.quotes = s.quotes || DEFAULT_QUOTES.slice(); s.goals = s.goals || [];
   s.supps = s.supps || DEFAULT_SUPPS.map((a) => ({ id: a[0], name: a[1], tip: a[2], when: a[3] }));
   if (s.targets.rate == null) s.targets.rate = -0.5;
   if (!s.recov) { s.recov = {}; if (s.example) { const t = today(); for (let i = 30; i >= 1; i--) s.recov[addDays(t, -i)] = { sleep: Math.round((6.4 + rnd() * 1.8) * 4) / 4, hr: Math.round(52 + rnd() * 5) }; s.recov[t] = { sleep: 6, hr: 59 }; } }
@@ -344,14 +344,8 @@ function recovState(d) {
   const lvl = Math.max(r.sleep >= 7 ? 0 : r.sleep >= 6 ? 1 : 2, dh <= 2 ? 0 : dh <= 5 ? 1 : 2);
   return { r: r, dh: dh, lvl: lvl, label: ['Bonne', 'Moyenne', 'Faible'][lvl], color: ['var(--lime)', 'var(--orange)', 'var(--red)'][lvl], tip: ['Feu vert : séance normale, vise la charge conseillée.', 'Échauffe-toi bien et garde les charges prévues, sans chercher de record aujourd’hui.', 'Allège la séance : −10 % sur les charges ou une série de moins par exercice.'][lvl] };
 }
-function suggestLoad(exId, it) {
-  const lp = lastPerf(exId); if (!lp) return null; const g = exById(exId).gear; const inc = g === 'Haltères' ? 2 : 2.5;
-  let rMin = it && it.repMin, rMax = it && it.repMax; if (!rMin && it && it.target) { const m = it.target.split(' ').pop().split('–'); rMin = +m[0]; rMax = +(m[1] || m[0]); } rMin = rMin || 8; rMax = rMax || 10;
-  if (lp.sets.every((x) => x.reps >= rMax)) return { kg: lp.top + inc, up: true, why: 'tu as fait toutes tes reps (' + rMax + ') la dernière fois, +' + nf(inc, 1) + ' kg' };
-  if (lp.sets.some((x) => x.reps < rMin)) return { kg: lp.top, up: false, why: 'garde la charge et vise ' + rMin + ' reps sur chaque série' };
-  return { kg: lp.top, up: false, why: 'même charge, ajoute 1 rep par série jusqu’à ' + rMax };
-}
-function sugHtml(e) { const sg = suggestLoad(e.exId, e); return sg ? '<span class="xs" style="font-weight:600;color:' + (sg.up ? 'var(--lime)' : 'var(--muted2)') + '">' + (sg.up ? '▲ ' : '') + 'Conseil du jour : ' + nf(sg.kg, 1) + ' kg, ' + sg.why + '</span>' : ''; }
+function suggestLoad(exId, it) { return progNext(exId, it); }
+function sugHtml(e) { const sg = suggestLoad(e.exId, { repMin: e.repMin, repMax: e.repMax, pm: e.pm, rpe: e.trpe, sets: e.sets.filter((x) => x.type !== 'W').length, baseSets: e.baseSets }); return sg ? '<span class="xs" style="font-weight:600;color:' + (sg.up ? 'var(--lime)' : 'var(--muted2)') + '">' + (sg.up ? '▲ ' : '') + 'Conseil du jour : ' + nf(sg.kg, 1) + ' kg, ' + sg.why + '</span>' : ''; }
 function sessionStats(h) { let vol = 0, sets = 0; h.entries.forEach((e) => e.sets.forEach((s) => { if (s.type === 'W' || !s.done && s.done !== undefined) return; vol += s.kg * s.reps; sets++; })); return { vol: vol, sets: sets }; }
 function periodStats(from, to) { const hs = S.history.filter((h) => h.date >= from && h.date <= to); let vol = 0, sets = 0, dur = 0; hs.forEach((h) => { const st = sessionStats(h); vol += st.vol; sets += st.sets; dur += h.dur || 0; }); return { n: hs.length, vol: vol, sets: sets, dur: dur }; }
 function muscleSets(from, to) { const m = {}; MUSCLES.forEach((x) => { m[x] = 0; }); S.history.filter((h) => h.date >= from && h.date <= to).forEach((h) => h.entries.forEach((e) => { const mu = exById(e.exId).muscle; m[mu] += e.sets.filter((s) => s.type !== 'W').length; })); return m; }
@@ -388,27 +382,6 @@ function weekNutriCard() {
   return '<div class="card" style="gap:12px"><div class="row between"><b>Ma semaine</b><span class="xs muted">' + done.length + ' jour' + (done.length > 1 ? 's' : '') + ' notés</span></div>' + rows.map((r) => { const vals = tot.map((x, i) => x && ds[i] <= t ? Math.round(x[r[1]]) : null); const got = vals.filter((v) => v != null); const avg = got.length ? got.reduce((a, v) => a + v, 0) / got.length : 0; const inR = got.length && Math.abs(avg - r[2]) <= r[2] * 0.1; return '<div style="display:flex;flex-direction:column;gap:4px"><div class="row between small"><span style="font-weight:600">' + r[0] + '</span><span>' + (got.length ? 'moy. <b>' + nf(avg) + r[4] + '</b> / ' + nf(r[2]) + r[4] + ' ' : '') + (got.length ? '<span style="font-weight:700;color:' + (inR ? 'var(--lime)' : 'var(--orange)') + '">' + (inR ? '✓ dans les clous' : avg > r[2] ? '▲ au-dessus' : '▼ en dessous') + '</span>' : '<span class="muted">rien de noté</span>') + '</span></div>' + miniBars(vals, r[2], r[3], r[4], ds.map(fmtDay)) + '</div>'; }).join('') +
     '<div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;text-align:center" class="xs muted">' + L.map((x, i) => '<span style="' + (ds[i] === t ? 'color:var(--lime);font-weight:700' : '') + '">' + x + '</span>').join('') + '</div><span class="xs muted">Vert : à ±10 % de l’objectif. Orange : au-dessus. Pointillés : ton objectif.</span></div>';
 }
-const OBJ = { hyp: ['Hypertrophie', '8-12', 3, 7, 9, 120], force: ['Force', '4-6', 4, 7, 9, 180], endu: ['Endurance', '12-15', 3, 7, 8.5, 60] };
-function cycleWeek(obj, w, n, k) { const O = OBJ[obj]; const dl = w === n; const load = n - 1; const f = load > 1 ? (w - 1) / (load - 1) : 1; let sets = O[2] + (obj === 'hyp' && !dl && w > Math.ceil(load / 2) ? 1 : 0); let r = O[1]; if (obj === 'force' && k >= 2) r = '6-8'; let rpe = Math.round((O[3] + (O[4] - O[3]) * f) * 2) / 2; if (dl) { sets = Math.max(1, Math.ceil(O[2] / 2)); rpe = 6; } return { sets: sets, r: r, rpe: rpe, dl: dl, rest: obj === 'force' && k >= 2 ? 120 : O[5] }; }
-function vCycle() {
-  const c = S.ui.cyc || { tpl: 0, n: 6, mesos: ['hyp', 'force'] }; S.ui.cyc = c; const T = tplOf(c.tpl);
-  const wk = []; for (let w = 1; w <= c.n; w++) wk.push(w);
-  return backBtn('templates', 'Programmes types') + '<h1>Générer un cycle</h1><span class="small muted">Macrocycle : plusieurs mésocycles enchaînés. Mésocycle : un bloc de semaines avec un objectif, terminé par une semaine de deload. Microcycle : ta semaine type de séances.</span>' +
-    '<div class="card" style="gap:8px"><b>Microcycle (semaine type)</b><div class="row wrap" style="gap:6px">' + TEMPLATES.map((t, k) => '<button class="chip' + (k === c.tpl ? ' on' : '') + '" data-a="cyc" data-k="tpl" data-v="' + k + '">' + t.name + ' · ' + t.days + '</button>').join('') + '</div><span class="xs muted">' + T.r.map((r) => r[0]).join(' · ') + '</span></div>' +
-    '<div class="card" style="gap:8px"><b>Durée d’un mésocycle</b><div class="row wrap" style="gap:6px">' + [4, 5, 6, 8].map((v) => '<button class="chip' + (v === c.n ? ' on' : '') + '" data-a="cyc" data-k="n" data-v="' + v + '">' + v + ' semaines</button>').join('') + '</div><span class="xs muted">' + (c.n - 1) + ' semaines de progression, puis 1 semaine de deload.</span></div>' +
-    '<div class="card" style="gap:8px"><b>Macrocycle</b>' + c.mesos.map((m, i) => '<div style="display:flex;flex-direction:column;gap:6px"><span class="small" style="font-weight:700">Méso ' + (i + 1) + '</span><span class="row wrap" style="gap:6px">' + Object.keys(OBJ).map((k) => '<button class="chip' + (k === m ? ' on' : '') + '" data-a="cycObj" data-i="' + i + '" data-v="' + k + '">' + OBJ[k][0] + '</button>').join('') + (c.mesos.length > 1 ? '<button class="chip" aria-label="Retirer le méso ' + (i + 1) + '" data-a="cycDel" data-i="' + i + '">×</button>' : '') + '</span></div>').join('') + (c.mesos.length < 4 ? '<button class="btn sm ghost" data-a="cycAdd">+ Ajouter un mésocycle</button>' : '') + '<span class="xs muted">Total : ' + c.mesos.length * c.n + ' semaines, soit environ ' + Math.round(c.mesos.length * c.n / 4.3) + ' mois.</span></div>' +
-    c.mesos.map((m, i) => '<div class="card" style="gap:6px"><b>Méso ' + (i + 1) + ' · ' + OBJ[m][0] + '</b><div style="display:grid;grid-template-columns:70px repeat(3,minmax(0,1fr));gap:4px 8px;font-size:12px"><span class="xs muted">Semaine</span><span class="xs muted">Séries</span><span class="xs muted">Reps</span><span class="xs muted">RPE</span>' + wk.map((w) => { const x = cycleWeek(m, w, c.n, 0); return '<span style="font-weight:600;color:' + (x.dl ? 'var(--blue)' : 'var(--fg)') + '">' + (x.dl ? 'Deload' : 'S' + w) + '</span><span>' + x.sets + '</span><span>' + x.r.replace('-', '–') + '</span><span>' + fmtRpe(x.rpe) + '</span>'; }).join('') + '</div></div>').join('') +
-    '<button class="btn primary block" style="min-height:52px" data-a="cycGo">Créer le cycle dans Mes programmes</button><span class="xs muted">Les exercices sont ceux du programme type : tu peux tous les changer ensuite, semaine par semaine ou avec copier / coller.</span>';
-}
-function buildCycle() {
-  const c = S.ui.cyc; const T = tplOf(c.tpl); const multi = c.mesos.length > 1;
-  const macro = { id: uid(), type: 'folder', name: 'Cycle ' + T.name, kids: [] };
-  c.mesos.forEach((m, mi) => { const meso = { id: uid(), type: 'folder', name: 'Méso ' + (mi + 1) + ' · ' + OBJ[m][0], kids: [] }; macro.kids.push(meso);
-    for (let w = 1; w <= c.n; w++) { const dl = w === c.n; const wf = { id: uid(), type: 'folder', name: dl ? 'Semaine ' + w + ' · Deload' : 'Semaine ' + w, kids: [] }; meso.kids.push(wf);
-      T.r.forEach((rr) => { const items = rr[1].map((id0, k) => { const e0 = exById(id0); const id = e0.hidden ? ((e0.alts || []).find((a) => !exById(a).hidden) || id0) : id0; const x = cycleWeek(m, w, c.n, k); const plan = [{ t: 'W', r: '10', rpe: '' }]; for (let i = 0; i < x.sets; i++) plan.push({ t: 'N', r: x.r, rpe: x.rpe }); const it = { exId: id, rest: x.rest, plan: plan, alts: (exById(id).alts || []).slice(0, 3), note: (multi ? 'Méso ' + (mi + 1) + ' · ' : '') + (dl ? 'Deload : léger, garde de la marge' : 'Semaine ' + w + '/' + (c.n - 1) + ' · RPE ' + fmtRpe(x.rpe)) }; syncItem(it); return it; }); wf.kids.push({ id: uid(), type: 'routine', name: rr[0] + ' · ' + (multi ? 'M' + (mi + 1) + ' ' : '') + 'S' + w, items: items }); }); } });
-  return macro;
-}
-
 /* ---------- moteur : base d'exercices ---------- */
 const MV = { ph: 'Poussée horizontale', pv: 'Poussée verticale', dip: 'Dips', tv: 'Tirage vertical', th: 'Tirage horizontal', sq: 'Squat / presse', hi: 'Charnière de hanche', lu: 'Fente', iso: 'Isolation', core: 'Abdos / gainage' };
 const JOINTS = ['Épaule', 'Coude', 'Poignet', 'Lombaires', 'Hanche', 'Genou', 'Cheville'];
@@ -567,10 +540,177 @@ function vEngine() {
   const w7 = periodStats(addDays(t, -6), t), w0 = periodStats(addDays(t, -13), addDays(t, -7)); const a7 = avg7(t) || lastWeight(); const sl = weightSlope();
   return backBtn('train', 'Muscu') + '<h1>Tableau de bord</h1><span class="small muted">Le moteur suit des règles fixes et t’explique chaque choix. Ordre des priorités : sécurité, récupération, cohérence, progression, personnalisation.</span>' +
     '<div class="card" style="gap:6px"><span class="small muted">Programme en cours</span>' + (cp ? '<b style="font-size:17px">' + esc(cp.cycle || cp.path[0] || 'Mes programmes') + '</b><span class="small">' + esc([cp.meso, cp.week].filter((x) => x).join(' · ') || 'Hors cycle') + '</span><div class="row between" style="background:var(--card2);border-radius:12px;padding:10px 12px"><span style="display:flex;flex-direction:column"><span class="xs muted">Prochaine séance</span><b>' + esc(cp.r.name) + '</b><span class="xs muted">' + cp.r.items.length + ' exercices · ' + nextTrainTxt() + '</span></span><button class="btn sm primary" data-a="start" data-id="' + cp.r.id + '">Go</button></div>' : '<span class="small">Aucun programme. Crée-en un ou génère un cycle depuis un programme type.</span>') + '</div>' +
-    fatigueCard(t, true) + volCard(t) +
+    macroCard(cp) + fatigueCard(t, true) + volCard(t) + cmpCard(S.history.filter((h) => h.cmp).pop()) + journalCard() +
     '<div class="card" style="gap:8px"><b>Progression des charges · 4 semaines</b>' + (prog.length ? '<div style="display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px 10px;font-size:13px;align-items:center">' + prog.map((x) => '<span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(exById(x.id).name) + '</span><span class="muted">' + nf(x.a, 1) + ' kg</span><span style="font-weight:700;color:' + (x.d > 0.005 ? 'var(--lime)' : x.d < -0.02 ? 'var(--orange)' : 'var(--muted2)') + '">' + (x.d >= 0 ? '+' : '−') + nf(Math.abs(x.d * 100), 1) + ' %</span>').join('') + '</div><span class="xs muted">1RM estimé des 4 dernières semaines contre les 8 précédentes, exercices polyarticulaires.</span>' : '<span class="small muted">Il faut au moins 4 semaines d’historique.</span>') + '</div>' +
     '<div class="grid2"><div class="card" style="gap:4px"><span class="small muted">Assiduité 28 j</span><span class="big" style="font-size:24px">' + ad.pc + ' %</span><span class="xs muted">' + ad.n + ' séances sur ' + ad.plan + ' prévues</span></div><div class="card" style="gap:4px"><span class="small muted">Tonnage 7 j</span><span class="big" style="font-size:24px">' + nf(w7.vol / 1000, 1) + ' t</span>' + deltaTxt(w7.vol, w0.vol, 'xs') + '</div><div class="card" style="gap:4px"><span class="small muted">Poids moyen 7 j</span><span class="big" style="font-size:24px">' + nf(a7, 1) + ' kg</span><span class="xs muted">' + (sl >= 0 ? '+' : '−') + nf(Math.abs(sl), 1) + ' kg / semaine</span></div><div class="card" style="gap:4px"><span class="small muted">Séances 7 j</span><span class="big" style="font-size:24px">' + w7.n + '</span><span class="xs muted">' + w7.sets + ' séries de travail</span></div></div>' +
     '<button class="btn block" data-a="go" data-v="progress">Historique et records</button>';
+}
+
+/* ---------- moteur : progression ---------- */
+const PM = { double: ['Double progression', 'Monte les reps jusqu’au haut de la fourchette sur toutes les séries, puis la charge.'], lin: ['Linéaire', 'Ajoute un peu de charge à chaque séance réussie. Idéal en force et pour débuter.'], top: ['Top set + back-off', 'Une série lourde, puis des séries plus légères (−15 %). La charge du top set monte quand il est réussi.'], rir: ['Autorégulation RIR', 'La charge s’ajuste selon ton RPE : trop facile, elle monte ; trop dur, elle baisse.'], vol: ['Progression du volume', 'Ajoute une série quand tout est réussi (jusqu’à +2), puis monte la charge et repars au volume de base.'] };
+const pmOf = (it) => (it && it.pm) || (it && it.plan && it.plan.some((x) => x.t === 'T') ? 'top' : 'double');
+function exHist(exId, n) { const out = []; for (let i = S.history.length - 1; i >= 0 && out.length < n; i--) { const e = S.history[i].entries.find((x) => x.exId === exId); if (e) { const w = e.sets.filter((s) => s.type !== 'W' && s.reps > 0); if (w.length) out.push({ date: S.history[i].date, sets: w, top: Math.max.apply(null, w.map((s) => s.kg)), h: S.history[i] }); } } return out; }
+function progNext(exId, it) {
+  const H = exHist(exId, 4); if (!H.length) return null; const lp = H[0]; const I = exInfo(exId); const inc = I.gear === 'Haltères' ? 2 : 2.5;
+  const rMin = (it && it.repMin) || 8, rMax = (it && it.repMax) || rMin; const tr = it && it.rpe ? +it.rpe : null; const pm = pmOf(it);
+  const rnd = (v) => Math.round(v / inc) * inc; const R = (kg, why, rule, x) => Object.assign({ kg: Math.max(0, rnd(kg)), up: kg > lp.top + 0.01, down: kg < lp.top - 0.01, why: why, rule: rule, pm: pm }, x || {});
+  const tooHard = (h) => tr && h.sets.some((s) => s.rpe && s.rpe > tr + 0.5);
+  const miss = (h) => h.sets.some((s) => s.reps < rMin) || (tr && h.sets.filter((s) => s.rpe && s.rpe >= 10).length > 1 && tr <= 9);
+  let m = 0; while (m < H.length && miss(H[m])) m++;
+  // 1. sécurité
+  const t = today(); const ck = S.checkin[t] || S.checkin[addDays(t, -1)] || {}; const pain = ck.pain || [];
+  const hurt = I.joints.filter((j) => pain.indexOf(j) >= 0); if (hurt.length) return R(lp.top * 0.8, 'douleur déclarée (' + hurt.join(', ').toLowerCase() + ') : −20 % ou prends un remplacement', 'safety');
+  // 2. récupération
+  const F = fatigue(t); if (F.lv != null && F.lv >= 2) return R(lp.top, 'fatigue ' + FAT_LV[F.lv][0].toLowerCase() + ' : on garde la charge, pas de hausse aujourd’hui', 'recovery');
+  if (deloadOn()) return R(lp.top, 'semaine de décharge', 'recovery');
+  // 3. cohérence : une mauvaise séance ne change rien
+  if (m >= 3) return R(lp.top * 0.9, '3 séances sous l’objectif : on repart à −10 % pour relancer la progression', 'reset');
+  if (m === 2) return R(lp.top, '2 séances sous l’objectif : même charge, vise ' + rMin + ' reps. Si ça bloque encore, on allège de 10 %', 'hold');
+  if (m === 1) return R(lp.top, 'séance précédente sous l’objectif : une seule séance ne change rien, même charge', 'hold');
+  // 4. progression, seulement si les critères sont remplis
+  const allMax = lp.sets.every((s) => s.reps >= rMax), allMin = lp.sets.every((s) => s.reps >= rMin);
+  if (pm === 'rir') {
+    const ts = lp.sets.filter((s) => s.rpe); if (tr && ts.length && allMin) { const ra = ts.reduce((a, s) => a + +s.rpe, 0) / ts.length; const d = tr - ra; const f = Math.max(-0.075, Math.min(0.05, d * 0.035)); const kg = lp.top * (1 + f); if (Math.abs(rnd(kg) - lp.top) < inc / 2) return R(lp.top, 'RPE ' + fmtRpe(Math.round(ra * 2) / 2) + ' pour ' + fmtRpe(tr) + ' visé : pile dans la cible, même charge', 'hold'); return R(kg, 'RPE ' + fmtRpe(Math.round(ra * 2) / 2) + ' pour ' + fmtRpe(tr) + ' visé : ' + (d > 0 ? 'trop facile' : 'trop dur') + ', ' + (d > 0 ? '+' : '−') + nf(Math.abs(rnd(kg) - lp.top), 1) + ' kg', d > 0 ? 'up' : 'down'); }
+  }
+  if (tooHard(lp)) return R(lp.top, 'reps faites mais RPE au-dessus de la cible (' + fmtRpe(tr) + ') : même charge jusqu’à ce que ça passe plus facilement', 'hold');
+  if (pm === 'lin' && allMin) return R(lp.top + inc, 'toutes les séries réussies à ' + rMin + ' reps : +' + nf(inc, 1) + ' kg', 'up');
+  if (pm === 'top') { const T = lp.sets.find((s) => s.type === 'T') || lp.sets.reduce((a, s) => (s.kg > a.kg ? s : a), lp.sets[0]); if (T.reps >= rMax || (T.reps >= rMin && tr && T.rpe && T.rpe <= tr - 1)) return R(T.kg + inc, 'top set réussi (' + nf(T.kg, 1) + ' kg × ' + T.reps + ') : +' + nf(inc, 1) + ' kg, back-off recalculés', 'up'); return R(T.kg, 'top set à refaire : vise ' + rMax + ' reps à ' + nf(T.kg, 1) + ' kg', 'hold'); }
+  if (pm === 'vol' && allMax) { const base = it && it.baseSets ? it.baseSets : (it && it.sets) || lp.sets.length; if (lp.sets.length < base + 2) return R(lp.top, 'toutes les reps faites : +1 série (' + (lp.sets.length + 1) + ') à la même charge', 'addSet', { addSet: true }); return R(lp.top + inc, 'volume max atteint : +' + nf(inc, 1) + ' kg et retour à ' + base + ' séries', 'up', { resetSets: base }); }
+  if (allMax) return R(lp.top + inc, 'tu as fait toutes tes reps (' + rMax + ') la dernière fois, +' + nf(inc, 1) + ' kg', 'up');
+  return R(lp.top, pm === 'lin' ? 'vise ' + rMin + ' reps sur toutes les séries avant de monter' : 'même charge, ajoute 1 rep par série jusqu’à ' + rMax, 'hold');
+}
+
+/* ---------- moteur : prévu / réalisé et adaptation ---------- */
+function planVsDone(s) {
+  return s.entries.map((e) => { const pl = (e.pl || []).filter((x) => x.t !== 'W'); const w = e.sets.filter((x) => x.type !== 'W'); const d = w.filter((x) => x.done && +x.reps > 0); const ex = (e.opts || [e.exId])[e.cur || 0] || e.exId;
+    const ok = d.filter((x) => { const r = parseReps(x.tr) || [e.repMin, e.repMax]; return +x.reps >= r[0]; }).length; const rp = d.filter((x) => x.rpe); const tr = pl.map((x) => +x.rpe).filter((x) => x)[0] || null;
+    const ra = rp.length ? rp.reduce((a, x) => a + +x.rpe, 0) / rp.length : null; const v = !d.length ? 2 : ok >= w.length && (!tr || ra == null || ra <= tr + 0.5) ? 0 : 1;
+    return { exId: ex, ps: w.length, ds: d.length, ok: ok, rpeT: tr, rpeA: ra != null ? Math.round(ra * 10) / 10 : null, kgP: e.sug || null, kgA: d.length ? Math.max.apply(null, d.map((x) => +x.kg || 0)) : 0, v: v }; });
+}
+function logProg(o) { S.progLog = S.progLog || []; S.progLog.push(Object.assign({ d: today(), id: uid() }, o)); if (S.progLog.length > 300) S.progLog.splice(0, S.progLog.length - 300); }
+function snapRoutine(r, why) { r.versions = r.versions || []; r.versions.push({ d: today(), why: why, items: JSON.parse(JSON.stringify(r.items)) }); if (r.versions.length > 20) r.versions.shift(); }
+function adaptAfter(rid, cmp) {
+  const f = rid ? findNode(rid) : null; const r = f && f.node; const notes = [];
+  cmp.forEach((c, i) => { const it = r && r.items.find((x) => x.exId === c.exId); const pv = it ? { repMin: it.repMin, repMax: it.repMax, pm: it.pm, plan: it.plan, sets: it.sets, baseSets: it.baseSets, rpe: ((planOf(it).find((x) => x.t !== 'W') || {}).rpe) || null } : null; const nx = progNext(c.exId, pv); if (!nx) return;
+    const nm = exById(c.exId).name;
+    if (it && nx.addSet) { snapRoutine(r, nm + ' : +1 série'); it.baseSets = it.baseSets || it.sets; const p = planOf(it).map((x) => Object.assign({}, x)); const last = p.filter((x) => x.t !== 'W').pop(); p.push(Object.assign({}, last)); it.plan = p; syncItem(it); logProg({ rid: r.id, rname: r.name, exId: c.exId, kind: 'struct', what: '+1 série (' + it.sets + ')', why: nx.why }); notes.push(nm + ' +1 série'); return; }
+    if (it && nx.resetSets && it.sets > nx.resetSets) { snapRoutine(r, nm + ' : retour à ' + nx.resetSets + ' séries'); const p = planOf(it).map((x) => Object.assign({}, x)); let extra = it.sets - nx.resetSets; for (let k = p.length - 1; k >= 0 && extra > 0; k--) if (p[k].t !== 'W') { p.splice(k, 1); extra--; } it.plan = p; syncItem(it); }
+    if (nx.up || nx.down || nx.rule === 'reset' || nx.rule === 'safety') logProg({ rid: r ? r.id : null, rname: r ? r.name : 'Séance libre', exId: c.exId, kind: 'load', what: nf(nx.kg, 1) + ' kg', why: nx.why }); });
+  return notes;
+}
+function cmpCard(h) {
+  if (!h || !h.cmp || !h.cmp.length) return '';
+  const V = [['Réussi', 'var(--lime)'], ['Partiel', 'var(--orange)'], ['Non fait', 'var(--red)']]; const ok = h.cmp.filter((c) => c.v === 0).length;
+  return '<div class="card" style="gap:8px"><div class="row between"><b>Prévu / réalisé</b><span class="xs muted">' + esc(h.name) + ' · ' + fmtDay(h.date) + '</span></div><span class="small">' + ok + ' exercice' + (ok > 1 ? 's' : '') + ' sur ' + h.cmp.length + ' réussi' + (ok > 1 ? 's' : '') + ' comme prévu.' + (ok < h.cmp.length ? ' Une séance en dessous ne change pas le programme : il faut que ça se répète.' : '') + '</span>' +
+    '<div style="display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:6px 10px;font-size:12px;align-items:center"><span class="xs muted">Exercice</span><span class="xs muted">Séries</span><span class="xs muted">RPE</span><span class="xs muted"></span>' + h.cmp.map((c) => '<span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(exById(c.exId).name) + '</span><span>' + c.ok + '/' + c.ps + '</span><span>' + (c.rpeA != null ? fmtRpe(Math.round(c.rpeA * 2) / 2) : '–') + (c.rpeT ? ' / ' + fmtRpe(c.rpeT) : '') + '</span><span style="font-weight:700;color:' + V[c.v][1] + '">' + V[c.v][0] + '</span>').join('') + '</div></div>';
+}
+function journalCard() {
+  const L = (S.progLog || []).slice(-12).reverse(); const rs = allRoutines(null, [], []).filter((x) => x.r.versions && x.r.versions.length);
+  return '<div class="card" style="gap:8px"><b>Journal du programme</b><span class="xs muted">Chaque décision du moteur, avec sa raison. Les changements de structure gardent l’ancienne version.</span>' +
+    (L.length ? L.map((x) => '<div class="small" style="display:flex;flex-direction:column;gap:2px;border-top:1px solid var(--line);padding-top:6px"><span><b>' + esc(exById(x.exId).name) + '</b> → ' + esc(x.what) + ' <span class="xs muted">· ' + fmtDay(x.d) + ' · ' + esc(x.rname || '') + '</span></span><span class="xs" style="color:var(--muted2)">' + esc(x.why) + '</span></div>').join('') : '<span class="small muted">Rien encore : termine une séance pour voir les décisions.</span>') +
+    rs.map((x) => '<details><summary class="small" style="cursor:pointer">Versions de « ' + esc(x.r.name) + ' » (' + x.r.versions.length + ')</summary>' + x.r.versions.slice().reverse().map((v, k) => '<div class="row between small" style="gap:8px;margin-top:6px"><span>' + fmtDay(v.d) + ' · avant : ' + esc(v.why) + '</span><button class="btn sm" data-a="verRestore" data-id="' + x.r.id + '" data-k="' + (x.r.versions.length - 1 - k) + '">Restaurer</button></div>').join('') + '</details>').join('') + '</div>';
+}
+
+/* ---------- moteur : programmation (macro / méso / micro) ---------- */
+const MESO = {
+  hyp: { n: 'Hypertrophie', reps: '8-12', sets: 3, rir: [3, 1], rest: 120, pm: 'double', int: '65–75 % du 1RM', vol: 'monte d’une série à mi-bloc', freq: '2× par muscle', d: 'Construire du muscle : volume modéré à élevé, proche de l’échec en fin de bloc.' },
+  force: { n: 'Force', reps: '8-10', main: '3-5', back: '4-6', sets: 3, mainSets: 4, rir: [3, 1], rest: 120, restMain: 210, pm: 'double', pmMain: 'top', int: '80–90 % sur les polyarticulaires', vol: 'stable, l’intensité monte', freq: '2× par mouvement principal', d: 'Devenir plus fort sur les gros mouvements : 3 à 5 reps lourdes, repos longs, accessoires en hypertrophie.' },
+  power: { n: 'Puissance', reps: '6-8', main: '2-3', sets: 2, mainSets: 5, rir: [4, 3], rest: 120, restMain: 180, pm: 'double', pmMain: 'lin', int: '70–80 %, vitesse maximale', vol: 'bas', freq: '2×', d: 'Bouger vite : charges moyennes levées le plus vite possible, loin de l’échec. Idéal avant un test ou après un bloc de force.' },
+  endu: { n: 'Endurance musculaire', reps: '15-20', sets: 3, rir: [3, 1], rest: 60, pm: 'double', int: '50–65 %', vol: 'modéré, repos courts', freq: '2×', d: 'Tenir l’effort : séries longues, repos courts. Bon bloc de transition.' },
+  spec: { n: 'Spécialisation', reps: '8-12', sets: 3, rir: [3, 1], rest: 120, pm: 'vol', int: '65–75 %', vol: 'muscles prioritaires +2 séries, les autres au minimum', freq: '3× pour les prioritaires', d: 'Faire rattraper un muscle en retard : beaucoup de volume pour lui, le minimum efficace pour le reste.' },
+  rec: { n: 'Récupération', reps: '10-12', sets: 2, rir: [4, 4], rest: 90, pm: 'double', int: '50–60 %', vol: 'faible', freq: '2×', d: 'Bloc léger pour faire tomber la fatigue accumulée sans perdre tes acquis.' }
+};
+const LVL = { deb: ['Débutant', -1], int: ['Intermédiaire', 0], adv: ['Avancé', 1] };
+const RECOV = { bonne: ['Bonne', 0], moyenne: ['Moyenne', 0], faible: ['Faible', 1] };
+function cycDefault() { return { tpl: 1, n: 5, mesos: ['hyp', 'force'], lvl: 'int', days: 4, prio: [], recov: 'moyenne', test: true }; }
+function cycNorm(c) { const d = cycDefault(); c = Object.assign({}, d, c || {}); c.mesos = (c.mesos || ['hyp']).map((m) => (MESO[m] ? m : 'hyp')); if (!TEMPLATES[c.tpl]) c.tpl = 0; return c; }
+function tplFor(days, lvl) { return days <= 3 ? (lvl === 'deb' ? 0 : 0) : days === 4 ? 1 : days === 5 ? 3 : 2; }
+function weekParams(mk, w, n, c) {
+  const M = MESO[mk]; const load = n - 1; const dl = mk !== 'rec' && w === n; const f = load > 1 ? (w - 1) / (load - 1) : 1;
+  let rir = M.rir[0] + (M.rir[1] - M.rir[0]) * f + RECOV[c.recov][1]; rir = Math.min(4, Math.round(rir * 2) / 2); if (dl) rir = 4;
+  return { dl: dl, rir: rir, rpe: Math.max(5, 10 - rir), volUp: (mk === 'hyp' || mk === 'spec') && !dl && w > Math.ceil(load / 2) ? 1 : 0 };
+}
+function microBase(c) {
+  const T = tplOf(c.tpl); let R = T.r.map((r) => [r[0], r[1].slice()]);
+  if (c.days >= 6 && R.length === 3) R = R.map((r) => [r[0] + ' A', r[1].slice()]).concat(R.map((r) => [r[0] + ' B', r[1].slice()]));
+  return R.map((r) => [r[0], r[1].map((id0) => { const e0 = exById(id0); return e0.hidden ? ((e0.alts || []).find((a) => !exById(a).hidden) || id0) : id0; })]);
+}
+function freqOf(R) { const f = {}; MUSCLES.forEach((m) => { f[m] = R.filter((r) => r[1].some((id) => exInfo(id).muscle === m)).length; }); return f; }
+function microFor(c, mk) {
+  let R = microBase(c); const prio = c.prio || [];
+  // spécialisation : les muscles prioritaires passent à 2-3 fois par semaine
+  if (mk === 'spec' || prio.length) { prio.forEach((m) => { const want = mk === 'spec' ? Math.min(3, R.length) : Math.min(2, R.length); let f = freqOf(R)[m]; const pool = S.lib.filter((e) => !e.hidden && e.muscle === m).map((e) => e.id); const known = pool.filter((id) => EXDB[id]); const cand = known.length ? known : pool; if (!cand.length) return;
+    const order = R.map((r, i) => i).sort((a, b) => R[a][1].length - R[b][1].length); for (const i of order) { if (f >= want) break; if (R[i][1].some((id) => exInfo(id).muscle === m)) continue; const used = new Set(R.flatMap((r) => r[1])); const pick = cand.find((id) => !used.has(id)) || cand[0]; R[i][1].push(pick); f++; } }); }
+  // ordre : prioritaires d'abord, puis polyarticulaires, puis isolation
+  R = R.map((r) => [r[0], r[1].map((id, k) => ({ id: id, k: k })).sort((a, b) => { const A = exInfo(a.id), B = exInfo(b.id); const pa = prio.indexOf(A.muscle) >= 0 ? 0 : 1, pb = prio.indexOf(B.muscle) >= 0 ? 0 : 1; if (pa !== pb) return pa - pb; if (A.cx !== B.cx) return A.cx ? -1 : 1; return a.k - b.k; }).map((x) => x.id)]);
+  return R;
+}
+function genItem(id, k, mk, wp, c, mainIdx) {
+  const M = MESO[mk]; const I = exInfo(id); const prio = (c.prio || []).indexOf(I.muscle) >= 0; const main = (mk === 'force' || mk === 'power') && I.cx && mainIdx < 2;
+  let sets = main ? M.mainSets : M.sets; if (!main && (mk === 'hyp' || mk === 'spec' || mk === 'endu')) sets += LVL[c.lvl][1];
+  if (prio && (mk === 'hyp' || mk === 'spec')) sets += mk === 'spec' ? 2 : 1; else if (mk === 'spec') sets -= 1;
+  sets += (k < 2 ? wp.volUp : 0) - RECOV[c.recov][1]; if (main && c.lvl === 'deb') sets = Math.min(sets, 3); sets = Math.max(main ? 2 : 1, Math.min(6, sets)); if (wp.dl) sets = Math.max(1, Math.ceil(sets / 2));
+  const reps = main ? M.main : M.reps; const rpe = wp.rpe; const plan = [];
+  if (main) { plan.push({ t: 'W', r: '5', rpe: '' }, { t: 'W', r: '3', rpe: '' }); } else if (I.cx && k === 0) plan.push({ t: 'W', r: '8', rpe: '' });
+  if (main && mk === 'force' && !wp.dl) { plan.push({ t: 'T', r: reps, rpe: rpe }); for (let i = 1; i < sets; i++) plan.push({ t: 'B', r: M.back, rpe: Math.max(5, rpe - 1) }); }
+  else for (let i = 0; i < sets; i++) plan.push({ t: 'N', r: reps, rpe: rpe });
+  const it = { exId: id, rest: main ? M.restMain : I.cx ? M.rest : Math.min(M.rest, 90), plan: plan, pm: main ? M.pmMain : M.pm, alts: (exById(id).alts || []).slice(0, 3), note: (wp.dl ? 'Décharge : léger, RIR 4' : 'RIR ' + nf(wp.rir, 1) + (main ? ' · mouvement principal' : '')) + (mk === 'power' && main ? ' · levée explosive, jamais à l’échec' : '') + (I.cue ? ' · ' + I.cue : '') };
+  syncItem(it); if (it.pm === 'vol') it.baseSets = it.sets; return it;
+}
+function genWeek(c, mk, w, n) {
+  const wp = weekParams(mk, w, n, c); const R = microFor(c, mk);
+  const rs = R.map((r) => { let mi = 0; return { name: r[0], items: r[1].map((id, k) => { const it = genItem(id, k, mk, wp, c, exInfo(id).cx ? mi : 9); if (exInfo(id).cx) mi++; return it; }) }; });
+  // garde-fou : jamais au-dessus du maximum récupérable, on retire d'abord sur l'isolation
+  const capped = []; for (let guard = 0; guard < 60; guard++) { const v = volPlan(rs); const over = MUSCLES.find((m) => v[m] > lmOf(m)[3]); if (!over) break; let best = null; rs.forEach((r) => r.items.forEach((it) => { const I = exInfo(it.exId); if (I.muscle !== over || it.sets <= 1) return; if (!best || (!I.cx && exInfo(best.exId).cx) || (I.cx === exInfo(best.exId).cx && it.sets > best.sets)) best = it; })); if (!best) break; const p = best.plan; for (let i = p.length - 1; i >= 0; i--) if (p[i].t !== 'W') { p.splice(i, 1); break; } syncItem(best); if (best.baseSets) best.baseSets = best.sets; if (capped.indexOf(over) < 0) capped.push(over); }
+  return { wp: wp, rs: rs, capped: capped };
+}
+function volPlan(rs) { const v = {}; MUSCLES.forEach((m) => { v[m] = 0; }); rs.forEach((r) => r.items.forEach((it) => { const I = exInfo(it.exId); v[I.muscle] += it.sets; Object.keys(I.sec).forEach((m) => { if (v[m] != null && m !== I.muscle) v[m] += it.sets * I.sec[m]; }); })); return v; }
+function testWeek(c) {
+  const R = microBase(c); return { rs: R.map((r) => { let mi = 0; return { name: r[0] + ' · Test', items: r[1].map((id, k) => { const I = exInfo(id); const main = I.cx && mi < 2; if (I.cx) mi++; const plan = main ? [{ t: 'W', r: '5', rpe: '' }, { t: 'W', r: '3', rpe: '' }, { t: 'W', r: '1', rpe: '' }, { t: 'T', r: '1-3', rpe: 9 }] : [{ t: 'N', r: '10', rpe: 6 }, { t: 'N', r: '10', rpe: 6 }]; const it = { exId: id, rest: main ? 240 : 90, plan: plan, pm: main ? 'top' : 'double', alts: (exById(id).alts || []).slice(0, 3), note: main ? 'Test : monte jusqu’à un triple lourd à RPE 9, jamais au-delà. Ton 1RM estimé devient la nouvelle base.' : 'Accessoire léger, RIR 4' }; syncItem(it); return it; }) }; }) };
+}
+function macroInfo(c) {
+  const weeks = c.mesos.length * c.n + (c.test ? 1 : 0); const objs = Array.from(new Set(c.mesos.map((m) => MESO[m].n)));
+  const ind = ['Assiduité d’au moins 85 % des séances prévues', 'Pas plus d’une semaine de fatigue persistante'];
+  if (c.mesos.some((m) => m === 'force' || m === 'power')) ind.unshift('+3 à +5 % de 1RM estimé sur tes mouvements principaux');
+  if (c.mesos.some((m) => m === 'hyp' || m === 'spec')) ind.unshift('Volume dans ta zone optimale pour chaque muscle, charges en hausse à reps égales');
+  if ((c.prio || []).length) ind.push('Muscles prioritaires (' + c.prio.join(', ').toLowerCase() + ') entraînés au moins 2 fois par semaine');
+  return { weeks: weeks, obj: objs.join(' puis '), ind: ind };
+}
+function vCycle() {
+  const c = cycNorm(S.ui.cyc); S.ui.cyc = c; const rec = tplFor(c.days, c.lvl); const mi = macroInfo(c); const R = microBase(c);
+  const chip = (k, v, label, on) => '<button class="chip' + (on ? ' on' : '') + '" data-a="cyc" data-k="' + k + '" data-v="' + v + '">' + label + '</button>';
+  const w1 = genWeek(c, c.mesos[0], 1, c.n); const vp = volPlan(w1.rs); const fr = freqOf(microFor(c, c.mesos[0])); const wpk = genWeek(c, c.mesos[0], Math.max(1, c.n - 1), c.n); const vpk = volPlan(wpk.rs);
+  const lay = (function () { const n = R.length; const days = []; for (let i = 0; i < 7; i++) days.push(''); for (let i = 0; i < n; i++) days[Math.min(6, Math.round(i * 7 / n))] = R[i][0]; return days; })();
+  const warn = []; if (R.length > c.days) warn.push('Ce microcycle a ' + R.length + ' séances pour ' + c.days + ' jours dispo : choisis celui conseillé.'); if (c.recov === 'faible') warn.push('Récupération faible : une série de moins, 1 rep de plus en réserve, et mésos de 4 semaines conseillés.'); if (c.lvl === 'deb' && c.mesos.some((m) => m === 'power' || m === 'spec')) warn.push('Débutant : la puissance et la spécialisation viendront plus tard, l’hypertrophie et la force suffisent pour progresser vite.');
+  return backBtn('templates', 'Programmes types') + '<h1>Générer un cycle</h1><span class="small muted">Le moteur construit ton macrocycle avec des règles fixes et explique chaque choix. Tout reste modifiable ensuite.</span>' +
+    '<div class="card" style="gap:8px"><b>Ton profil</b><span class="small muted">Niveau</span><div class="row wrap" style="gap:6px">' + Object.keys(LVL).map((k) => chip('lvl', k, LVL[k][0], c.lvl === k)).join('') + '</div><span class="small muted">Jours dispo par semaine</span><div class="row wrap" style="gap:6px">' + [3, 4, 5, 6].map((v) => chip('days', v, v + ' jours', c.days === v)).join('') + '</div><span class="small muted">Récupération (sommeil, stress, travail physique)</span><div class="row wrap" style="gap:6px">' + Object.keys(RECOV).map((k) => chip('recov', k, RECOV[k][0], c.recov === k)).join('') + '</div><span class="small muted">Muscles prioritaires</span><div class="row wrap" style="gap:6px">' + MUSCLES.map((m) => '<button class="chip' + (c.prio.indexOf(m) >= 0 ? ' on' : '') + '" data-a="cycPrio" data-v="' + m + '">' + m + '</button>').join('') + '</div></div>' +
+    '<div class="card" style="gap:8px"><b>Microcycle (semaine type)</b><div class="row wrap" style="gap:6px">' + TEMPLATES.map((t, k) => chip('tpl', k, t.name + ' · ' + t.days + (k === rec ? ' ★' : ''), k === c.tpl)).join('') + '</div><span class="xs muted">★ conseillé pour ' + c.days + ' jours. ' + R.length + ' séances : ' + esc(R.map((r) => r[0]).join(' · ')) + '</span><div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;text-align:center">' + ['L', 'M', 'M', 'J', 'V', 'S', 'D'].map((d, i) => '<div style="background:' + (lay[i] ? 'var(--card2)' : 'transparent') + ';border-radius:8px;padding:6px 2px"><div class="xs muted">' + d + '</div><div style="font-size:10px;font-weight:700;line-height:1.2">' + esc(lay[i] || 'repos') + '</div></div>').join('') + '</div><span class="xs muted">Séances réparties pour laisser au moins 48 h avant de retravailler un même muscle.</span></div>' +
+    '<div class="card" style="gap:8px"><b>Macrocycle</b>' + c.mesos.map((m, i) => '<div style="display:flex;flex-direction:column;gap:6px"><span class="small" style="font-weight:700">Méso ' + (i + 1) + '</span><span class="row wrap" style="gap:6px">' + Object.keys(MESO).map((k) => '<button class="chip' + (k === m ? ' on' : '') + '" data-a="cycObj" data-i="' + i + '" data-v="' + k + '">' + MESO[k].n + '</button>').join('') + (c.mesos.length > 1 ? '<button class="chip" aria-label="Retirer le méso ' + (i + 1) + '" data-a="cycDel" data-i="' + i + '">×</button>' : '') + '</span></div>').join('') + (c.mesos.length < 5 ? '<button class="btn sm ghost" data-a="cycAdd">+ Ajouter un mésocycle</button>' : '') +
+    '<span class="small muted">Durée d’un mésocycle</span><div class="row wrap" style="gap:6px">' + [4, 5, 6, 8].map((v) => chip('n', v, v + ' semaines', v === c.n)).join('') + '</div><button class="chip' + (c.test ? ' on' : '') + '" style="align-self:flex-start" data-a="cyc" data-k="test" data-v="' + (c.test ? 0 : 1) + '">Semaine de test à la fin</button>' +
+    '<div style="background:var(--card2);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:4px"><span class="small"><b>' + mi.weeks + ' semaines</b> (environ ' + Math.max(1, Math.round(mi.weeks / 4.3)) + ' mois) · objectif : ' + esc(mi.obj) + '</span><span class="xs muted">Indicateurs de réussite :</span>' + mi.ind.map((x) => '<span class="xs">• ' + esc(x) + '</span>').join('') + '</div></div>' +
+    warn.map((x) => '<div class="card small" style="border:1px solid #5C4A2E;color:var(--orange)">' + esc(x) + '</div>').join('') +
+    c.mesos.map((m, i) => { const M = MESO[m]; const wk = []; for (let w = 1; w <= c.n; w++) wk.push(w); return '<div class="card" style="gap:6px"><b>Méso ' + (i + 1) + ' · ' + M.n + '</b><span class="xs muted">' + esc(M.d) + '</span><span class="xs">Reps ' + (M.main ? M.main.replace('-', '–') + ' (principaux) / ' : '') + M.reps.replace('-', '–') + ' · intensité ' + M.int + ' · volume ' + M.vol + ' · fréquence ' + M.freq + ' · progression : ' + PM[M.pmMain || M.pm][0].toLowerCase() + '</span><div style="display:grid;grid-template-columns:70px repeat(3,minmax(0,1fr));gap:4px 8px;font-size:12px"><span class="xs muted">Semaine</span><span class="xs muted">Séries / sem.</span><span class="xs muted">RIR</span><span class="xs muted">RPE</span>' + wk.map((w) => { const g = genWeek(c, m, w, c.n); const tot = g.rs.reduce((a, r) => a + r.items.reduce((b, it) => b + it.sets, 0), 0); return '<span style="font-weight:600;color:' + (g.wp.dl ? 'var(--blue)' : 'var(--fg)') + '">' + (g.wp.dl ? 'Déload' : 'S' + w) + '</span><span>' + tot + '</span><span>' + nf(g.wp.rir, 1) + '</span><span>' + fmtRpe(g.wp.rpe) + '</span>'; }).join('') + '</div></div>'; }).join('') +
+    '<div class="card" style="gap:8px"><b>Volume prévu par muscle · méso 1</b><div style="display:grid;grid-template-columns:84px repeat(3,minmax(0,1fr));gap:4px 8px;font-size:12px"><span class="xs muted">Muscle</span><span class="xs muted">Semaine 1</span><span class="xs muted">Pic</span><span class="xs muted">Fréquence</span>' + MUSCLES.map((m) => { const L = lmOf(m); const col = (v) => (v > L[3] ? 'var(--red)' : v < L[0] ? 'var(--orange)' : v >= L[1] && v <= L[2] ? 'var(--lime)' : 'var(--fg)'); return '<span>' + m + (c.prio.indexOf(m) >= 0 ? ' ★' : '') + '</span><span style="color:' + col(vp[m]) + '">' + nf(vp[m], 1) + '</span><span style="color:' + col(vpk[m]) + '">' + nf(vpk[m], 1) + '</span><span>' + fr[m] + '×</span>'; }).join('') + '</div><span class="xs muted">Séries effectives (directes + ½ indirectes). Vert : zone optimale · orange : sous le minimum · rouge : au-dessus du maximum. ' + (w1.capped.length || wpk.capped.length ? 'Plafonné automatiquement pour : ' + esc(Array.from(new Set(w1.capped.concat(wpk.capped))).join(', ')) + '.' : '') + '</span></div>' +
+    '<button class="btn primary block" style="min-height:52px" data-a="cycGo">Créer le cycle dans Mes programmes</button><span class="xs muted">Chaque exercice reçoit ses séries, reps, RIR, repos, échauffement, méthode de progression et consigne technique.</span>';
+}
+function buildCycle() {
+  const c = cycNorm(S.ui.cyc); const T = tplOf(c.tpl); const multi = c.mesos.length > 1; const mi = macroInfo(c);
+  const R0 = microBase(c); const base = {}; R0.forEach((r) => r[1].forEach((id) => { if (exInfo(id).cx && !base[id]) { const p = prOf(id); if (p) base[id] = Math.round(p.e * 10) / 10; } }));
+  const macro = { id: uid(), type: 'folder', name: 'Cycle ' + T.name, kids: [], meta: { created: today(), weeks: mi.weeks, obj: mi.obj, ind: mi.ind, base: base, prof: { lvl: c.lvl, days: c.days, recov: c.recov, prio: c.prio.slice() }, mesos: c.mesos.slice(), n: c.n } };
+  c.mesos.forEach((m, k) => { const meso = { id: uid(), type: 'folder', name: 'Méso ' + (k + 1) + ' · ' + MESO[m].n, kids: [] }; macro.kids.push(meso);
+    for (let w = 1; w <= c.n; w++) { const g = genWeek(c, m, w, c.n); const wf = { id: uid(), type: 'folder', name: g.wp.dl ? 'Semaine ' + w + ' · Déload' : 'Semaine ' + w, kids: [] }; meso.kids.push(wf);
+      g.rs.forEach((r) => wf.kids.push({ id: uid(), type: 'routine', name: r.name + ' · ' + (multi ? 'M' + (k + 1) + ' ' : '') + 'S' + w, items: r.items })); } });
+  if (c.test) { const tw = testWeek(c); macro.kids.push({ id: uid(), type: 'folder', name: 'Semaine de test', kids: tw.rs.map((r) => ({ id: uid(), type: 'routine', name: r.name, items: r.items })) }); }
+  logProg({ rid: null, rname: macro.name, exId: (R0[0] || ['', ['bp']])[1][0], kind: 'struct', what: 'nouveau cycle de ' + mi.weeks + ' semaines', why: 'objectif ' + mi.obj + ' · ' + LVL[c.lvl][0].toLowerCase() + ', ' + c.days + ' jours, récupération ' + RECOV[c.recov][0].toLowerCase() + (c.prio.length ? ', priorité ' + c.prio.join(', ').toLowerCase() : '') });
+  return macro;
+}
+function macroCard(cp) {
+  if (!cp || !cp.cycle) return ''; const f = S.tree.find((n) => n.type === 'folder' && n.name === cp.cycle && n.meta); if (!f) return ''; const M = f.meta;
+  const wk = Math.min(M.weeks, Math.floor((new Date(today()) - new Date(M.created)) / 864e5 / 7) + 1); const ad = adherence(today());
+  const lifts = Object.keys(M.base).slice(0, 4).map((id) => { const p = prOf(id); const now = p ? p.e : M.base[id]; return [id, M.base[id], now, now / M.base[id] - 1]; });
+  return '<div class="card" style="gap:8px"><div class="row between"><b>Macrocycle</b><span class="xs muted">semaine ' + wk + ' sur ' + M.weeks + '</span></div><div class="bar" style="height:8px"><i style="width:' + Math.round(wk / M.weeks * 100) + '%"></i></div><span class="small">Objectif : ' + esc(M.obj) + '</span>' +
+    (lifts.length ? '<div style="display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:4px 10px;font-size:12px"><span class="xs muted">Mouvement principal</span><span class="xs muted">Départ → now</span><span></span>' + lifts.map((x) => '<span>' + esc(exById(x[0]).name) + '</span><span>' + nf(x[1], 1) + ' → ' + nf(x[2], 1) + ' kg</span><span style="font-weight:700;color:' + (x[3] >= 0.03 ? 'var(--lime)' : 'var(--muted2)') + '">' + (x[3] >= 0 ? '+' : '−') + nf(Math.abs(x[3] * 100), 1) + ' %</span>').join('') + '</div>' : '') +
+    '<span class="xs muted">Indicateurs : ' + esc(M.ind.join(' · ')) + '</span><span class="xs">Assiduité actuelle : <b style="color:' + (ad.pc >= 85 ? 'var(--lime)' : 'var(--orange)') + '">' + ad.pc + ' %</b></span></div>';
 }
 
 /* ---------- TDEE ---------- */
@@ -1051,6 +1191,7 @@ function vEditor() {
       '<div class="row" style="gap:6px"><button class="btn sm" style="flex:1" data-a="plAdd">+ Série</button><button class="btn sm" style="flex:1;color:var(--orange)" data-a="plAdd" data-w="1">+ Échauffement</button></div>' +
       '<div class="row between" style="gap:8px"><label for="ed-rest" class="small" style="color:var(--fg);font-weight:700">Repos <span class="xs muted" style="font-weight:400">(min:s)</span></label><input id="ed-rest" style="width:96px;text-align:center;font-weight:700" inputmode="numeric" value="' + fmtRest(restOf(it)) + '" data-ch="itRest"></div>' +
       '<div class="row wrap" style="gap:6px">' + [60, 90, 120, 150, 180, 240].map((v) => '<button class="chip' + (restOf(it) === v ? ' on' : '') + '" data-a="itRestSet" data-v="' + v + '">' + fmtRest(v) + '</button>').join('') + '</div>' +
+      '<div style="display:flex;flex-direction:column;gap:6px"><span class="small" style="font-weight:700">Méthode de progression</span><div class="row wrap" style="gap:6px">' + Object.keys(PM).map((k) => '<button class="chip' + (pmOf(it) === k ? ' on' : '') + '" data-a="itPm" data-v="' + k + '">' + PM[k][0] + '</button>').join('') + '</div><span class="xs muted">' + PM[pmOf(it)][1] + ' La charge ne monte que si les critères sont remplis.</span></div>' +
       '<div style="display:flex;flex-direction:column;gap:6px"><span class="small" style="font-weight:700">Remplacements <span class="xs muted" style="font-weight:400">si la machine est prise (' + alts.length + '/3)</span></span>' +
       alts.map((a, k) => '<div class="row between small" style="gap:8px"><span class="row" style="gap:8px;min-width:0"><span class="optn" style="display:inline-flex;align-items:center;justify-content:center">' + 'BCD'[k] + '</span>' + esc(exById(a).name) + '</span><button class="btn sm" style="width:32px;min-height:32px;padding:0" aria-label="Retirer ' + esc(exById(a).name) + '" data-a="altDel" data-k="' + k + '">' + ico('x', 14) + '</button></div>').join('') +
       (alts.length < 3 ? '<button class="btn sm ghost" data-a="pickEx" data-for="alt">+ Ajouter un remplacement</button>' : '') + '</div>' +
@@ -1127,11 +1268,11 @@ function startSession(r) {
 }
 function entryFor(exId, it) {
   it = it || { sets: 3, repMin: 8, repMax: 10, rest: 150 }; const plan = planOf(it); const w = plan.filter((x) => x.t !== 'W'); const pr = parseReps((w[0] || {}).r) || [it.repMin || 8, it.repMax || 10];
-  const sg = suggestLoad(exId, { repMin: pr[0], repMax: pr[1] }); const top = sg ? sg.kg : '';
+  const rpeT = (w[0] || {}).rpe || null; const sg = suggestLoad(exId, { repMin: pr[0], repMax: pr[1], pm: pmOf(it), rpe: rpeT, sets: w.length, baseSets: it.baseSets }); const top = sg ? sg.kg : '';
   const nW = plan.length - w.length; let j = 0; const r25 = (v) => Math.round(v / 2.5) * 2.5;
   const sets = plan.map((p) => { let kg = top; if (top) { if (p.t === 'W') { kg = r25(top * (nW === 1 ? 0.5 : 0.4 + 0.4 * j / (nW - 1))); j++; } else if (p.t === 'B') kg = r25(top * 0.85); else if (p.t === 'D') kg = r25(top * 0.75); } return { type: p.t, kg: kg, reps: '', done: false, tr: p.r || '', trpe: p.rpe || '' }; });
   if (deloadOn()) { const nw = sets.filter((x) => x.type !== 'W').length; let drop = nw >= 2 ? nw - Math.max(1, Math.ceil(nw * 2 / 3)) : 0; for (let i = sets.length - 1; i >= 0 && drop > 0; i--) if (sets[i].type !== 'W') { sets.splice(i, 1); drop--; } sets.forEach((x) => { if (x.type !== 'W' && x.kg) x.kg = r25(x.kg * 0.9); }); }
-  return { exId: exId, ii: it.ii, rest: it.rest == null ? 120 : it.rest, repMin: pr[0], repMax: pr[1], target: planSummary(plan) + (deloadOn() ? ' · décharge' : ''), sets: sets, opts: [exId].concat(it.alts || []).slice(0, 4), cur: 0, ss: !!it.ss, note: it.note || '', pl: JSON.parse(JSON.stringify(plan)) };
+  return { pm: pmOf(it), trpe: rpeT, baseSets: it.baseSets, sug: top || null, exId: exId, ii: it.ii, rest: it.rest == null ? 120 : it.rest, repMin: pr[0], repMax: pr[1], target: planSummary(plan) + (deloadOn() ? ' · décharge' : ''), sets: sets, opts: [exId].concat(it.alts || []).slice(0, 4), cur: 0, ss: !!it.ss, note: it.note || '', pl: JSON.parse(JSON.stringify(plan)) };
 }
 function rebuild(e, exId, cur) { const ne = entryFor(exId, { plan: e.pl, sets: e.sets.filter((x) => x.type !== 'W').length, repMin: e.repMin, repMax: e.repMax, rest: e.rest }); return Object.assign(ne, { ii: e.ii, opts: (e.opts || [e.exId]).slice(), cur: cur, ss: e.ss, note: e.note }); }
 function tick() {
@@ -1152,9 +1293,9 @@ function finishSession(rpe, note) {
   const s = S.session; const entries = s.entries.map((e) => ({ exId: e.exId, sets: e.sets.filter((x) => x.done && +x.reps > 0).map((x) => { const o = { type: x.type, kg: +x.kg || 0, reps: +x.reps }; if (x.rpe) o.rpe = +x.rpe; return o; }) })).filter((e) => e.sets.length);
   if (!entries.length) { S.session = null; go('train'); toast('Séance vide, rien enregistré'); return; }
   const prs = []; entries.forEach((e) => { const old = prOf(e.exId); e.sets.forEach((x) => { if (x.type === 'W') return; if (!old || e1rm(x.kg, x.reps) > old.e + 0.01) { if (prs.indexOf(e.exId) < 0) prs.push(e.exId); } }); });
-  const ps = prevSame(s.name);
-  S.history.push({ id: uid(), date: today(), t: (function () { const d0 = new Date(s.start); return pad(d0.getHours()) + ':' + pad(d0.getMinutes()); })(), name: s.name, dur: Math.round((Date.now() - s.start) / 1000), entries: entries, rpe: rpe || null, note: note || '' });
-  const nv = sessionStats(S.history[S.history.length - 1]).vol; let tt = ''; if (ps) { const d = nv - sessionStats(ps).vol; tt = ' · tonnage ' + (d >= 0 ? '+' : '−') + nf(Math.abs(d)) + ' kg'; }
+  const ps = prevSame(s.name); const cmp = planVsDone(s);
+  S.history.push({ id: uid(), rid: s.rid || null, cmp: cmp, date: today(), t: (function () { const d0 = new Date(s.start); return pad(d0.getHours()) + ':' + pad(d0.getMinutes()); })(), name: s.name, dur: Math.round((Date.now() - s.start) / 1000), entries: entries, rpe: rpe || null, note: note || '' });
+  FMEMO = {}; const adapt = adaptAfter(s.rid, cmp); const nv = sessionStats(S.history[S.history.length - 1]).vol; let tt = ''; if (adapt.length) tt += ' · ' + adapt.join(', '); if (ps) { const d = nv - sessionStats(ps).vol; tt = ' · tonnage ' + (d >= 0 ? '+' : '−') + nf(Math.abs(d)) + ' kg'; }
   S.session = null; go('progress'); toast((prs.length ? 'Séance enregistrée · ' + prs.length + ' record' + (prs.length > 1 ? 's' : '') + ' !' : 'Séance enregistrée') + tt);
 }
 
@@ -1583,6 +1724,8 @@ const A = {
   engCfg: () => { sheet = { k: 'engCfg' }; renderSheet(); },
   engCfgOk: () => { const g = (id) => parseInt($('#' + id).value, 10); const mod = g('th-mod'), high = g('th-high'), days = g('th-days'); if (!(mod > 0 && high > mod && high <= 100 && days >= 1 && days <= 14)) { toast('Seuils de fatigue à vérifier'); return; } const lm = {}; for (let i = 0; i < MUSCLES.length; i++) { const v = [0, 1, 2, 3].map((k) => g('lm-' + i + '-' + k)); if (v.some((x) => isNaN(x) || x < 0) || v[1] > v[2] || v[2] > v[3] || v[0] > v[1]) { toast(MUSCLES[i] + ' : valeurs à vérifier'); return; } lm[MUSCLES[i]] = v; } S.eng.th = { mod: mod, high: high, days: days }; S.eng.lm = lm; sheet = null; save(); render(); toast('Seuils enregistrés'); },
   engCfgReset: () => { S.eng.th = { mod: 35, high: 55, days: 3 }; S.eng.lm = {}; save(); render(); toast('Valeurs conseillées remises'); },
+  itPm: (d) => { const it = edIt(); it.pm = d.v; if (d.v === 'vol') it.baseSets = it.sets; save(); render(); },
+  verRestore: (d) => { const f = findNode(d.id); if (!f) return; const r = f.node; const v = r.versions[+d.k]; if (!v) return; snapRoutine(r, 'restauration du ' + fmtDay(v.d)); r.items = JSON.parse(JSON.stringify(v.items)); logProg({ rid: r.id, rname: r.name, exId: (r.items[0] || {}).exId, kind: 'struct', what: 'version du ' + fmtDay(v.d) + ' restaurée', why: 'restauration manuelle' }); save(); render(); toast('Version restaurée'); },
   exSet: (d) => { const e = S.lib.find((x) => x.id === sheet.id); if (e) { e[d.k] = d.v; save(); render(); } },
   lAltAdd: () => { S.ui.lId = sheet.id; pickFor = 'lalt'; sheet = null; S.ui.view = 'library'; render(); window.scrollTo(0, 0); },
   lAltDel: (d) => { const e = S.lib.find((x) => x.id === sheet.id); if (e && e.alts) { e.alts.splice(+d.k, 1); save(); render(); } },
@@ -1590,11 +1733,12 @@ const A = {
   lDel: () => { if (!sheet.confirm) { sheet.confirm = true; renderSheet(); return; } const id = sheet.id; let used = 0; allRoutines(null, [], []).forEach((x) => x.r.items.forEach((it) => { if (it.exId === id) used++; if (it.alts) it.alts = it.alts.filter((a) => a !== id); })); if (used) { sheet.confirm = false; renderSheet(); toast('Utilisé dans ' + used + ' séance' + (used > 1 ? 's' : '') + ' : fais d’abord « Remplacer partout »'); return; } const e = S.lib.find((x) => x.id === id); S.lib.forEach((x) => { if (x.alts) x.alts = x.alts.filter((a) => a !== id); }); if (e) { if (S.history.some((h) => h.entries.some((en) => en.exId === id))) e.hidden = true; else S.lib = S.lib.filter((x) => x.id !== id); } sheet = null; save(); render(); toast('Exercice supprimé'); },
   statsEdit: () => { sheet = { k: 'statsOff' }; renderSheet(); },
   statsOk: () => { S.statsOff = { n: parseInt($('#so-n').value, 10) || 0, d: parseInt($('#so-d').value, 10) || 0, w: parseInt($('#so-w').value, 10) || 0 }; sheet = null; save(); render(); toast('Stats mises à jour'); },
-  cyc: (d) => { S.ui.cyc[d.k] = +d.v; save(); render(); },
+  cyc: (d) => { S.ui.cyc = cycNorm(S.ui.cyc); const v = ['lvl', 'recov'].indexOf(d.k) >= 0 ? d.v : +d.v; S.ui.cyc[d.k] = v; if (d.k === 'days' || d.k === 'lvl') S.ui.cyc.tpl = tplFor(S.ui.cyc.days, S.ui.cyc.lvl); if (d.k === 'recov' && v === 'faible' && S.ui.cyc.n > 4) S.ui.cyc.n = 4; save(); render(); },
+  cycPrio: (d) => { const c = S.ui.cyc = cycNorm(S.ui.cyc); const i = c.prio.indexOf(d.v); if (i >= 0) c.prio.splice(i, 1); else if (c.prio.length < 2) c.prio.push(d.v); else { toast('2 muscles prioritaires maximum'); return; } save(); render(); },
   cycObj: (d) => { S.ui.cyc.mesos[+d.i] = d.v; save(); render(); },
-  cycAdd: () => { const m = S.ui.cyc.mesos; m.push(m[m.length - 1] === 'hyp' ? 'force' : 'hyp'); save(); render(); },
+  cycAdd: () => { S.ui.cyc = cycNorm(S.ui.cyc); const m = S.ui.cyc.mesos; m.push(m[m.length - 1] === 'hyp' ? 'force' : 'hyp'); save(); render(); },
   cycDel: (d) => { S.ui.cyc.mesos.splice(+d.i, 1); save(); render(); },
-  cycGo: () => { const f = buildCycle(); S.tree.unshift(f); S.ui.openF[f.id] = true; if (f.kids[0]) { S.ui.openF[f.kids[0].id] = true; if (f.kids[0].kids[0]) S.ui.openF[f.kids[0].kids[0].id] = true; } go('train'); toast('Cycle créé : ' + S.ui.cyc.mesos.length * S.ui.cyc.n + ' semaines'); },
+  cycGo: () => { const f = buildCycle(); S.tree.unshift(f); save(); S.ui.openF[f.id] = true; if (f.kids[0]) { S.ui.openF[f.kids[0].id] = true; if (f.kids[0].kids[0]) S.ui.openF[f.kids[0].kids[0].id] = true; } go('train'); toast('Cycle créé : ' + f.meta.weeks + ' semaines'); },
   tplDel: (d) => { const r = tplEdit(S.ui.tpl || 0)[+d.r]; if (r[1].length <= 1) { toast('Garde au moins un exercice'); return; } const n = exById(r[1][+d.k]).name; r[1].splice(+d.k, 1); save(); render(); toast(n + ' retiré du modèle'); },
   tplRep: (d) => { S.ui.tplPick = { r: +d.r, k: +d.k }; pickFor = 'tpl'; S.ui.view = 'library'; render(); window.scrollTo(0, 0); },
   tplAdd: (d) => { S.ui.tplPick = { r: +d.r, k: -1 }; pickFor = 'tpl'; S.ui.view = 'library'; render(); window.scrollTo(0, 0); },
@@ -1711,7 +1855,7 @@ window.onHealth = (r) => {
   Object.keys(r.recov || {}).forEach((d) => { const x = r.recov[d]; const cur = S.recov[d] || {}; S.recov[d] = { sleep: x.sleep != null ? x.sleep : cur.sleep, hr: x.hr != null ? x.hr : cur.hr }; });
   S.prefs.healthLast = Date.now(); save(); if (!sheet && S.ui.view !== 'session') render();
 };
-window.KZ = { fatigue: (t) => fatigue(t || today()), vol: (a, b) => volMuscles(a, b), exInfo: (id) => exInfo(id), S: () => S, addDays: addDays, today: today, reset: () => { FMEMO = {}; } };
+window.KZ = { fatigue: (t) => fatigue(t || today()), vol: (a, b) => volMuscles(a, b), exInfo: (id) => exInfo(id), S: () => S, addDays: addDays, today: today, reset: () => { FMEMO = {}; }, genWeek: (c, m, w, n) => genWeek(cycNorm(c), m, w, n), volPlan: (rs) => volPlan(rs), lmOf: (m) => lmOf(m), freq: (c, m) => freqOf(microFor(cycNorm(c), m)), testWeek: (c) => testWeek(cycNorm(c)), MUSCLES: MUSCLES };
 window.kaiznBack = () => {
   if (sheet) { sheet = null; renderSheet(); return true; }
   const v = S.ui.view; if (['today', 'train', 'nutrition', 'body', 'progress', 'trophies'].indexOf(v) >= 0) { if (v === 'today') return false; go('today'); return true; }
