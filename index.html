@@ -189,7 +189,9 @@ const TEMPLATES = [
 const KEY = 'kaizn-v1';
 const NATIVE = !!(window.KaiznNative && window.KaiznNative.isNative && window.KaiznNative.isNative());
 let S;
-function mkRoutine(name, ids) { return { id: uid(), type: 'routine', name: name, items: ids.map((x) => ({ exId: x, sets: 3, repMin: 8, repMax: 10, rest: 150 })) }; }
+function tplOf(i) { const T = TEMPLATES[i]; const c = S && S.tplCustom && S.tplCustom[i]; return c ? Object.assign({}, T, { r: c }) : T; }
+function tplEdit(i) { S.tplCustom = S.tplCustom || {}; if (!S.tplCustom[i]) S.tplCustom[i] = JSON.parse(JSON.stringify(TEMPLATES[i].r)); return S.tplCustom[i]; }
+function mkRoutine(name, ids) { return { id: uid(), type: 'routine', name: name, items: ids.map((x) => ({ exId: x, sets: 3, repMin: 8, repMax: 10, rest: 150, alts: S && S.lib ? (exById(x).alts || []).slice(0, 3) : [] })) }; }
 function seed() {
   const t = today();
   const s = {
@@ -389,7 +391,7 @@ function weekNutriCard() {
 const OBJ = { hyp: ['Hypertrophie', '8-12', 3, 7, 9, 120], force: ['Force', '4-6', 4, 7, 9, 180], endu: ['Endurance', '12-15', 3, 7, 8.5, 60] };
 function cycleWeek(obj, w, n, k) { const O = OBJ[obj]; const dl = w === n; const load = n - 1; const f = load > 1 ? (w - 1) / (load - 1) : 1; let sets = O[2] + (obj === 'hyp' && !dl && w > Math.ceil(load / 2) ? 1 : 0); let r = O[1]; if (obj === 'force' && k >= 2) r = '6-8'; let rpe = Math.round((O[3] + (O[4] - O[3]) * f) * 2) / 2; if (dl) { sets = Math.max(1, Math.ceil(O[2] / 2)); rpe = 6; } return { sets: sets, r: r, rpe: rpe, dl: dl, rest: obj === 'force' && k >= 2 ? 120 : O[5] }; }
 function vCycle() {
-  const c = S.ui.cyc || { tpl: 0, n: 6, mesos: ['hyp', 'force'] }; S.ui.cyc = c; const T = TEMPLATES[c.tpl];
+  const c = S.ui.cyc || { tpl: 0, n: 6, mesos: ['hyp', 'force'] }; S.ui.cyc = c; const T = tplOf(c.tpl);
   const wk = []; for (let w = 1; w <= c.n; w++) wk.push(w);
   return backBtn('templates', 'Programmes types') + '<h1>Générer un cycle</h1><span class="small muted">Macrocycle : plusieurs mésocycles enchaînés. Mésocycle : un bloc de semaines avec un objectif, terminé par une semaine de deload. Microcycle : ta semaine type de séances.</span>' +
     '<div class="card" style="gap:8px"><b>Microcycle (semaine type)</b><div class="row wrap" style="gap:6px">' + TEMPLATES.map((t, k) => '<button class="chip' + (k === c.tpl ? ' on' : '') + '" data-a="cyc" data-k="tpl" data-v="' + k + '">' + t.name + ' · ' + t.days + '</button>').join('') + '</div><span class="xs muted">' + T.r.map((r) => r[0]).join(' · ') + '</span></div>' +
@@ -399,7 +401,7 @@ function vCycle() {
     '<button class="btn primary block" style="min-height:52px" data-a="cycGo">Créer le cycle dans Mes programmes</button><span class="xs muted">Les exercices sont ceux du programme type : tu peux tous les changer ensuite, semaine par semaine ou avec copier / coller.</span>';
 }
 function buildCycle() {
-  const c = S.ui.cyc; const T = TEMPLATES[c.tpl]; const multi = c.mesos.length > 1;
+  const c = S.ui.cyc; const T = tplOf(c.tpl); const multi = c.mesos.length > 1;
   const macro = { id: uid(), type: 'folder', name: 'Cycle ' + T.name, kids: [] };
   c.mesos.forEach((m, mi) => { const meso = { id: uid(), type: 'folder', name: 'Méso ' + (mi + 1) + ' · ' + OBJ[m][0], kids: [] }; macro.kids.push(meso);
     for (let w = 1; w <= c.n; w++) { const dl = w === c.n; const wf = { id: uid(), type: 'folder', name: dl ? 'Semaine ' + w + ' · Deload' : 'Semaine ' + w, kids: [] }; meso.kids.push(wf);
@@ -862,10 +864,12 @@ function vTrain() {
 }
 
 function vTemplates() {
-  const i = S.ui.tpl || 0; const T = TEMPLATES[i]; const D = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
+  const i = S.ui.tpl || 0; const T = tplOf(i); const D = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
   return backBtn('train', 'Entraînement') + '<div><h1>Partir d’un modèle</h1><div class="small muted">Choisis une structure, puis modifie librement les exercices.</div></div>' +
     TEMPLATES.map((t, k) => '<button class="item' + (k === i ? ' sel' : '') + '" data-a="tpl" data-i="' + k + '"><span style="flex:1;display:flex;flex-direction:column;gap:2px"><span style="font-weight:700;font-size:15px">' + t.name + '</span><span class="xs muted">' + t.r.map((r) => r[0]).join(' · ') + '</span></span><span class="big" style="color:' + (k === i ? 'var(--lime)' : 'var(--muted)') + '">' + t.days + '</span></button>').join('') +
     '<div class="card"><span class="small muted">Semaine type · ' + T.name + '</span><div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;text-align:center">' + T.week.map((p, k) => '<div style="display:flex;flex-direction:column;gap:4px;align-items:center"><span class="xs muted">' + D[k] + '</span><span style="width:100%;height:32px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;background:' + (p ? 'var(--lime)' : 'var(--card2)') + ';color:' + (p ? 'var(--ink)' : 'var(--dim)') + '">' + (p || 'Repos') + '</span></div>').join('') + '</div><span class="small" style="color:var(--muted2)">' + T.note + '</span></div>' +
+    '<h2 class="sec">Séances du modèle' + (S.tplCustom && S.tplCustom[i] ? '<button class="btn sm ghost" data-a="tplReset">Réinitialiser</button>' : '') + '</h2>' +
+    T.r.map((r, ri) => '<div class="card" style="gap:6px"><b>' + esc(r[0]) + '</b>' + r[1].map((id, k) => '<div class="row" style="gap:8px;min-height:40px"><span class="exnum" style="font-size:16px">' + (k + 1) + '</span><span style="flex:1;min-width:0">' + esc(exById(id).name) + '<br><span class="xs muted">' + esc(exById(id).muscle) + '</span></span><button class="btn sm ghost" style="width:36px;padding:0" aria-label="Remplacer ' + esc(exById(id).name) + '" data-a="tplRep" data-r="' + ri + '" data-k="' + k + '">' + ico('swap', 16) + '</button><button class="btn sm ghost" style="width:36px;padding:0;color:var(--red)" aria-label="Supprimer ' + esc(exById(id).name) + '" data-a="tplDel" data-r="' + ri + '" data-k="' + k + '">' + ico('x', 16) + '</button></div>').join('') + '<button class="btn sm ghost" data-a="tplAdd" data-r="' + ri + '">+ Ajouter un exercice</button></div>').join('') +
     '<button class="btn primary block" style="min-height:52px" data-a="useTpl">Utiliser ce modèle</button>' +
     '<div class="card" style="gap:8px;border:1px solid #3A4A1C"><b>Générer un cycle complet</b><span class="small muted">Macrocycle, mésocycles et microcycles, avec progression semaine après semaine et deload automatique.</span><button class="btn block" data-a="go" data-v="cycle">Générer un cycle</button></div>';
 }
@@ -909,7 +913,7 @@ function photoHtml(e) {
 function vLibrary() {
   const q = (S.ui.q || '').toLowerCase(); const f = S.ui.mf || 'Tous';
   const list = S.lib.filter((e) => !e.hidden && (f === 'Tous' || (f === 'Perso' ? e.custom : e.muscle === f)) && (!q || e.name.toLowerCase().indexOf(q) >= 0));
-  const back = pickFor === 'lalt' || pickFor === 'lrep' ? 'library' : pickFor === 'session' || pickFor === 'salt' ? 'session' : pickFor === 'editor' || pickFor === 'alt' ? 'editor' : 'train';
+  const back = pickFor === 'tpl' ? 'templates' : pickFor === 'lalt' || pickFor === 'lrep' ? 'library' : pickFor === 'session' || pickFor === 'salt' ? 'session' : pickFor === 'editor' || pickFor === 'alt' ? 'editor' : 'train';
   return '<div class="row between">' + backBtn(back, 'Retour') + '<button class="btn sm primary" data-a="newEx">+ Créer</button></div><h1>' + (pickFor === 'alt' || pickFor === 'salt' || pickFor === 'lalt' ? 'Choisir un remplacement' : pickFor === 'lrep' ? 'Remplacer par…' : pickFor ? 'Ajouter un exercice' : 'Exercices') + '</h1>' +
     '<input id="lib-q" placeholder="Rechercher (ex. hack squat)" aria-label="Rechercher un exercice" value="' + esc(S.ui.q || '') + '" data-ch="libQ">' +
     '<div class="row wrap" style="gap:6px">' + ['Tous', 'Perso'].concat(MUSCLES).map((m) => '<button class="chip' + (m === f ? ' on' : '') + '" data-a="mf" data-v="' + m + '">' + m + '</button>').join('') + '</div>' +
@@ -1304,7 +1308,7 @@ const A = {
   fPaste: () => { const f = findNode(sheet.id); const c = cloneNode(S.clipF); const maxD = (n) => n.kids && n.kids.some((k) => k.type === 'folder') ? 1 + Math.max.apply(null, n.kids.filter((k) => k.type === 'folder').map(maxD)) : 0; if (depthOf(sheet.id) + 1 + maxD(c) > 3) { toast('Impossible : ça dépasserait 4 niveaux'); return; } f.node.kids.push(c); S.ui.openF[f.node.id] = true; sheet = null; save(); render(); toast('Dossier collé'); },
   fDel: () => { if (!sheet.confirm) { sheet.confirm = true; renderSheet(); return; } const f = findNode(sheet.id); f.list.splice(f.idx, 1); sheet = null; save(); render(); toast('Dossier supprimé'); },
   tpl: (d) => { S.ui.tpl = +d.i; save(); render(); },
-  useTpl: () => { const T = TEMPLATES[S.ui.tpl || 0]; const f = { id: uid(), type: 'folder', name: T.name, kids: T.r.map((r) => mkRoutine(r[0], r[1])) }; S.tree.unshift(f); S.ui.openF[f.id] = true; go('editor', { rid: f.kids[0].id }); toast('Programme créé, modifie-le librement'); },
+  useTpl: () => { const T = tplOf(S.ui.tpl || 0); const f = { id: uid(), type: 'folder', name: T.name, kids: T.r.map((r) => mkRoutine(r[0], r[1])) }; S.tree.unshift(f); S.ui.openF[f.id] = true; go('editor', { rid: f.kids[0].id }); toast('Programme créé, modifie-le librement'); },
   edit: (d) => go('editor', { rid: d.id }),
   start: (d) => { const f = findNode(d.id); startSession(f ? f.node : null); },
   startEmpty: () => startSession(null),
@@ -1325,6 +1329,7 @@ const A = {
     else if (pickFor === 'session') { S.session.entries.push(entryFor(d.id)); pickFor = null; go('session'); toast('Exercice ajouté'); }
     else if (pickFor === 'alt') { const it = edIt(); pickFor = null; S.ui.view = 'editor'; if (d.id === it.exId || it.alts.indexOf(d.id) >= 0) toast('Déjà dans la liste'); else if (it.alts.length >= 3) toast('3 remplacements maximum'); else { it.alts.push(d.id); toast('Remplacement ajouté'); } save(); render(); }
     else if (pickFor === 'salt') { const e = S.session.entries[S.ui.saltE]; let inProg = false; if (e) { e.opts = e.opts || [e.exId]; if (e.opts.indexOf(d.id) < 0 && e.opts.length < 4) { const it = progItem(e); e.opts.push(d.id); if (it) { it.alts = it.alts || []; if (it.alts.indexOf(d.id) < 0 && it.alts.length < 3) { it.alts.push(d.id); inProg = true; } } } } pickFor = null; go('session'); toast('Remplacement ajouté' + (inProg ? ', aussi dans ton programme' : '')); }
+    else if (pickFor === 'tpl') { const tp = S.ui.tplPick || {}; const r = tplEdit(S.ui.tpl || 0)[tp.r]; pickFor = null; if (r) { if (tp.k >= 0) r[1][tp.k] = d.id; else r[1].push(d.id); } go('templates'); toast(tp.k >= 0 ? 'Exercice remplacé' : 'Exercice ajouté'); }
     else if (pickFor === 'lalt' || pickFor === 'lrep') { const src = S.lib.find((x) => x.id === S.ui.lId); const mode = pickFor; pickFor = null; S.ui.view = 'library'; if (src && d.id !== src.id) { if (mode === 'lalt') { src.alts = src.alts || []; if (src.alts.indexOf(d.id) < 0 && src.alts.length < 3) src.alts.push(d.id); toast('Remplacement ajouté'); } else { let n = 0; allRoutines(null, [], []).forEach((x) => x.r.items.forEach((it) => { if (it.exId === src.id) { it.exId = d.id; n++; } if (it.alts) it.alts = it.alts.map((a) => a === src.id ? d.id : a); })); toast('Remplacé dans ' + n + ' séance' + (n > 1 ? 's' : '')); } } save(); render(); sheet = { k: 'exInfo', id: S.ui.lId }; renderSheet(); }
     else { sheet = { k: 'exInfo', id: d.id }; renderSheet(); }
   },
@@ -1390,6 +1395,10 @@ const A = {
   cycAdd: () => { const m = S.ui.cyc.mesos; m.push(m[m.length - 1] === 'hyp' ? 'force' : 'hyp'); save(); render(); },
   cycDel: (d) => { S.ui.cyc.mesos.splice(+d.i, 1); save(); render(); },
   cycGo: () => { const f = buildCycle(); S.tree.unshift(f); S.ui.openF[f.id] = true; if (f.kids[0]) { S.ui.openF[f.kids[0].id] = true; if (f.kids[0].kids[0]) S.ui.openF[f.kids[0].kids[0].id] = true; } go('train'); toast('Cycle créé : ' + S.ui.cyc.mesos.length * S.ui.cyc.n + ' semaines'); },
+  tplDel: (d) => { const r = tplEdit(S.ui.tpl || 0)[+d.r]; if (r[1].length <= 1) { toast('Garde au moins un exercice'); return; } const n = exById(r[1][+d.k]).name; r[1].splice(+d.k, 1); save(); render(); toast(n + ' retiré du modèle'); },
+  tplRep: (d) => { S.ui.tplPick = { r: +d.r, k: +d.k }; pickFor = 'tpl'; S.ui.view = 'library'; render(); window.scrollTo(0, 0); },
+  tplAdd: (d) => { S.ui.tplPick = { r: +d.r, k: -1 }; pickFor = 'tpl'; S.ui.view = 'library'; render(); window.scrollTo(0, 0); },
+  tplReset: () => { if (S.tplCustom) delete S.tplCustom[S.ui.tpl || 0]; save(); render(); toast('Modèle d’origine rétabli'); },
   libOpen: () => { pickFor = null; S.ui.q = ''; go('library'); },
   undo: () => { if (!undoSnap) return; S[undoSnap.k] = JSON.parse(undoSnap.v); undoSnap = null; const u = $('#undo'); if (u) u.hidden = true; sel = -1; save(); render(); toast('Rétabli'); },
   exMenu: (d) => { sheet = { k: 'exMenu', i: +d.i }; renderSheet(); },
