@@ -267,7 +267,7 @@ function ensureNew(s) {
   s.ui = s.ui || { view: 'today', openF: {} }; s.ui.openF = s.ui.openF || {};
   s.prefs = s.prefs || { wake: '07:00', bed: '23:00', trainDays: [0, 1, 3, 4], trainTime: '18:30', trainDur: 75, notif: { weigh: true, meals: true, supp: true, train: true, rest: true, water: false }, lastBackup: null };
   s.water = s.water || {}; s.suppLog = s.suppLog || {}; s.photos = s.photos || []; s.favMeals = s.favMeals || []; s.myFoods = s.myFoods || []; s.meas = s.meas || [];
-  s.quotes = s.quotes || DEFAULT_QUOTES.slice(); s.goals = s.goals || [];
+  s.checkin = s.checkin || {}; s.eng = s.eng || {}; s.eng.th = s.eng.th || { mod: 35, high: 55, days: 3 }; s.eng.lm = s.eng.lm || {}; s.quotes = s.quotes || DEFAULT_QUOTES.slice(); s.goals = s.goals || [];
   s.supps = s.supps || DEFAULT_SUPPS.map((a) => ({ id: a[0], name: a[1], tip: a[2], when: a[3] }));
   if (s.targets.rate == null) s.targets.rate = -0.5;
   if (!s.recov) { s.recov = {}; if (s.example) { const t = today(); for (let i = 30; i >= 1; i--) s.recov[addDays(t, -i)] = { sleep: Math.round((6.4 + rnd() * 1.8) * 4) / 4, hr: Math.round(52 + rnd() * 5) }; s.recov[t] = { sleep: 6, hr: 59 }; } }
@@ -407,6 +407,170 @@ function buildCycle() {
     for (let w = 1; w <= c.n; w++) { const dl = w === c.n; const wf = { id: uid(), type: 'folder', name: dl ? 'Semaine ' + w + ' · Deload' : 'Semaine ' + w, kids: [] }; meso.kids.push(wf);
       T.r.forEach((rr) => { const items = rr[1].map((id0, k) => { const e0 = exById(id0); const id = e0.hidden ? ((e0.alts || []).find((a) => !exById(a).hidden) || id0) : id0; const x = cycleWeek(m, w, c.n, k); const plan = [{ t: 'W', r: '10', rpe: '' }]; for (let i = 0; i < x.sets; i++) plan.push({ t: 'N', r: x.r, rpe: x.rpe }); const it = { exId: id, rest: x.rest, plan: plan, alts: (exById(id).alts || []).slice(0, 3), note: (multi ? 'Méso ' + (mi + 1) + ' · ' : '') + (dl ? 'Deload : léger, garde de la marge' : 'Semaine ' + w + '/' + (c.n - 1) + ' · RPE ' + fmtRpe(x.rpe)) }; syncItem(it); return it; }); wf.kids.push({ id: uid(), type: 'routine', name: rr[0] + ' · ' + (multi ? 'M' + (mi + 1) + ' ' : '') + 'S' + w, items: items }); }); } });
   return macro;
+}
+
+/* ---------- moteur : base d'exercices ---------- */
+const MV = { ph: 'Poussée horizontale', pv: 'Poussée verticale', dip: 'Dips', tv: 'Tirage vertical', th: 'Tirage horizontal', sq: 'Squat / presse', hi: 'Charnière de hanche', lu: 'Fente', iso: 'Isolation', core: 'Abdos / gainage' };
+const JOINTS = ['Épaule', 'Coude', 'Poignet', 'Lombaires', 'Hanche', 'Genou', 'Cheville'];
+// id: [mouvement, polyarticulaire, difficulté 1-3, secondaires {muscle: part}, articulations sollicitées, consigne technique]
+const EXDB = {
+  bp: ['ph', 1, 2, { 'Triceps': 0.5, 'Épaules': 0.5 }, ['Épaule', 'Coude'], 'Omoplates serrées, pieds ancrés, barre touchée bas des pecs, coudes à 45°'],
+  dbp: ['ph', 1, 2, { 'Triceps': 0.5, 'Épaules': 0.5 }, ['Épaule'], 'Descends les haltères sous la poitrine, poignets droits au-dessus des coudes'],
+  inc: ['ph', 1, 2, { 'Épaules': 0.5, 'Triceps': 0.5 }, ['Épaule'], 'Banc à 30°, omoplates serrées, descente contrôlée en 2 s'],
+  chm: ['ph', 1, 1, { 'Triceps': 0.5, 'Épaules': 0.25 }, ['Épaule'], 'Poignées au niveau du bas des pecs, dos collé au dossier'],
+  smith: ['ph', 1, 1, { 'Triceps': 0.5, 'Épaules': 0.5 }, ['Épaule', 'Coude'], 'Barre au-dessus du bas des pecs, coudes à 45°'],
+  fly: ['iso', 0, 1, { 'Épaules': 0.25 }, ['Épaule'], 'Bras légèrement fléchis et fixes, étire bien en bas'],
+  dips: ['dip', 1, 2, { 'Triceps': 0.75, 'Épaules': 0.5 }, ['Épaule', 'Coude'], 'Buste penché pour les pecs, descends jusqu’à 90° au coude'],
+  ohp: ['pv', 1, 3, { 'Triceps': 0.5 }, ['Épaule', 'Lombaires'], 'Fessiers et abdos serrés, la barre passe près du visage, tête qui avance en haut'],
+  dbo: ['pv', 1, 2, { 'Triceps': 0.5 }, ['Épaule'], 'Coudes légèrement devant, ne cambre pas'],
+  lat: ['iso', 0, 1, {}, ['Épaule'], 'Monte jusqu’à l’horizontale en menant avec le coude, sans élan'],
+  latc: ['iso', 0, 1, {}, ['Épaule'], 'Poulie basse, tension constante, monte à l’horizontale'],
+  face: ['th', 0, 1, { 'Dos': 0.25 }, ['Épaule'], 'Tire vers le front en écartant la corde, pouces vers l’arrière'],
+  pu: ['tv', 1, 3, { 'Biceps': 0.5 }, ['Épaule', 'Coude'], 'Pars bras tendus, tire les coudes vers les hanches, menton au-dessus de la barre'],
+  lpd: ['tv', 1, 1, { 'Biceps': 0.5 }, ['Épaule'], 'Poitrine sortie, tire la barre vers le haut des pecs, coudes vers le bas'],
+  row: ['th', 1, 3, { 'Biceps': 0.5, 'Épaules': 0.25 }, ['Lombaires'], 'Dos plat à 45°, tire vers le nombril, sans à-coup du buste'],
+  cro: ['th', 1, 1, { 'Biceps': 0.5, 'Épaules': 0.25 }, [], 'Buste fixe, tire vers le nombril, omoplates serrées en fin de mouvement'],
+  dbr: ['th', 1, 2, { 'Biceps': 0.5, 'Épaules': 0.25 }, ['Lombaires'], 'Main et genou sur le banc, tire l’haltère vers la hanche'],
+  curl: ['iso', 0, 1, {}, ['Coude', 'Poignet'], 'Coudes fixes le long du corps, pas d’élan du dos'],
+  icurl: ['iso', 0, 1, {}, ['Coude'], 'Bras pendants derrière le buste, étirement complet en bas'],
+  ham: ['iso', 0, 1, {}, ['Coude'], 'Prise neutre, coudes fixes'],
+  tpd: ['iso', 0, 1, {}, ['Coude'], 'Coudes collés au corps, extension complète en bas'],
+  skull: ['iso', 0, 2, {}, ['Coude'], 'Barre vers le front ou derrière la tête, coudes fixes et serrés'],
+  sq: ['sq', 1, 3, { 'Fessiers': 0.5, 'Abdos': 0.25 }, ['Genou', 'Hanche', 'Lombaires'], 'Gainage avant de descendre, genoux dans l’axe des pieds, descends sous la parallèle si ta mobilité le permet'],
+  hack: ['sq', 1, 2, { 'Fessiers': 0.5 }, ['Genou'], 'Dos collé, descente profonde et contrôlée'],
+  lp: ['sq', 1, 1, { 'Fessiers': 0.5 }, ['Genou', 'Hanche'], 'Bas du dos collé au dossier, ne verrouille pas les genoux'],
+  le: ['iso', 0, 1, {}, ['Genou'], 'Monte jusqu’à l’extension, marque 1 s en haut'],
+  rdl: ['hi', 1, 2, { 'Fessiers': 0.5, 'Dos': 0.25 }, ['Lombaires', 'Hanche'], 'Genoux légèrement fléchis, pousse les hanches en arrière, barre collée aux jambes'],
+  dl: ['hi', 1, 3, { 'Fessiers': 0.5, 'Dos': 0.5, 'Quadriceps': 0.25 }, ['Lombaires', 'Hanche'], 'Barre au-dessus du milieu du pied, dos verrouillé, pousse le sol'],
+  lc: ['iso', 0, 1, {}, ['Genou'], 'Hanches collées au banc, descente lente'],
+  slc: ['iso', 0, 1, {}, ['Genou'], 'Cuisses bloquées, buste légèrement penché en avant'],
+  ht: ['hi', 1, 1, { 'Ischios': 0.25, 'Quadriceps': 0.25 }, ['Hanche'], 'Menton rentré, bassin en rétroversion en haut, tibias verticaux'],
+  calf: ['iso', 0, 1, {}, ['Cheville'], 'Étirement complet en bas, pause 1 s, monte au maximum'],
+  cr: ['core', 0, 1, {}, ['Lombaires'], 'Enroule la colonne, les hanches ne bougent pas']
+};
+const SEC_DEF = { 'Pectoraux': { 'Triceps': 0.5, 'Épaules': 0.5 }, 'Dos': { 'Biceps': 0.5, 'Épaules': 0.25 }, 'Épaules': { 'Triceps': 0.5 }, 'Quadriceps': { 'Fessiers': 0.5 }, 'Ischios': { 'Fessiers': 0.5 }, 'Fessiers': { 'Ischios': 0.25 } };
+const MV_DEF = { 'Pectoraux': 'ph', 'Dos': 'th', 'Épaules': 'pv', 'Quadriceps': 'sq', 'Ischios': 'hi', 'Fessiers': 'hi', 'Abdos': 'core' };
+const CX_RE = /(d[ée]velopp|press|bench|row|tirage|traction|pull[- ]?up|chin|dips|squat|soulev|deadlift|fente|lunge|hip thrust|good morning|clean|snatch|militaire|overhead)/i;
+function exInfo(id) {
+  const e = exById(id); const d = EXDB[id]; const nm = e.name || '';
+  const cx = e.cx != null ? !!e.cx : d ? !!d[1] : CX_RE.test(nm) && !/extension|curl|élévation|elevation|fly|écarté|ecarte|pec deck|kickback/i.test(nm);
+  const sec = e.sec || (d ? d[3] : cx ? (SEC_DEF[e.muscle] || {}) : {});
+  return { id: id, name: e.name, muscle: e.muscle, gear: e.gear, mv: e.mv || (d ? d[0] : cx ? (MV_DEF[e.muscle] || 'iso') : (e.muscle === 'Abdos' ? 'core' : 'iso')), cx: cx, diff: d ? d[2] : (cx ? 2 : 1), sec: sec, joints: e.joints || (d ? d[4] : []), cue: e.cue || (d ? d[5] : ''), known: !!d };
+}
+
+/* ---------- moteur : volume hebdo par muscle ---------- */
+const LM_DEF = { 'Pectoraux': [8, 12, 20, 22], 'Dos': [10, 14, 22, 25], 'Épaules': [8, 12, 20, 24], 'Biceps': [6, 10, 18, 22], 'Triceps': [6, 10, 16, 20], 'Quadriceps': [8, 12, 18, 20], 'Ischios': [6, 10, 16, 20], 'Fessiers': [4, 8, 14, 18], 'Mollets': [8, 12, 16, 20], 'Abdos': [0, 10, 16, 25] };
+const lmOf = (m) => (S.eng && S.eng.lm && S.eng.lm[m]) || LM_DEF[m] || [6, 10, 16, 20];
+const rirOf = (s) => (s.rpe ? Math.max(0, 10 - +s.rpe) : null);
+function volMuscles(from, to) {
+  const R = {}; MUSCLES.forEach((m) => { R[m] = { dir: 0, ind: 0, reps: 0, ton: 0, rir: 0, rn: 0, int: 0, inn: 0, ex: {} }; });
+  const best = {}; S.history.forEach((h) => h.entries.forEach((e) => e.sets.forEach((s) => { if (s.type === 'W' || !(s.reps > 0)) return; const v = e1rm(s.kg, s.reps); if (!best[e.exId] || v > best[e.exId]) best[e.exId] = v; })));
+  S.history.filter((h) => h.date >= from && h.date <= to).forEach((h) => h.entries.forEach((e) => {
+    const w = e.sets.filter((s) => s.type !== 'W' && s.reps > 0); if (!w.length) return; const I = exInfo(e.exId); const r = R[I.muscle]; if (!r) return;
+    r.dir += w.length; r.ex[e.exId] = (r.ex[e.exId] || 0) + w.length;
+    w.forEach((s) => { r.reps += s.reps; r.ton += s.kg * s.reps; const q = rirOf(s); if (q != null) { r.rir += q; r.rn++; } if (best[e.exId] && s.kg > 0) { r.int += s.kg / best[e.exId]; r.inn++; } });
+    Object.keys(I.sec).forEach((m) => { if (R[m] && m !== I.muscle) R[m].ind += w.length * I.sec[m]; });
+  }));
+  MUSCLES.forEach((m) => { const r = R[m]; r.eff = Math.round((r.dir + r.ind) * 10) / 10; r.rirAvg = r.rn ? r.rir / r.rn : null; r.intAvg = r.inn ? r.int / r.inn : null; const L = lmOf(m); r.lm = L; r.zone = r.eff < L[0] ? 0 : r.eff < L[1] ? 1 : r.eff <= L[2] ? 2 : r.eff <= L[3] ? 3 : 4; });
+  return R;
+}
+const ZONES = [['Trop peu', 'var(--orange)'], ['Minimum', 'var(--muted2)'], ['Zone optimale', 'var(--lime)'], ['Élevé', 'var(--orange)'], ['Excessif', 'var(--red)']];
+function volAlerts(t) {
+  const cur = volMuscles(addDays(t, -6), t), prev = volMuscles(addDays(t, -13), addDays(t, -7)); const out = [];
+  MUSCLES.forEach((m) => { const a = cur[m].eff, b = prev[m].eff; if (cur[m].zone === 4) out.push([2, m + ' : ' + nf(a, 1) + ' séries, au-dessus de ton maximum récupérable (' + cur[m].lm[3] + '). Retire des séries la semaine prochaine.']); else if (b >= 4 && a - b > Math.max(4, b * 0.3)) out.push([1, m + ' : +' + nf(a - b, 1) + ' séries en une semaine. Monte plus doucement, 1 à 2 séries de plus par semaine suffisent.']); });
+  return out;
+}
+
+/* ---------- moteur : check-in et fatigue ---------- */
+const CK = [['sleepQ', 'Qualité du sommeil', ['Très mauvaise', 'Mauvaise', 'Moyenne', 'Bonne', 'Excellente']], ['energy', 'Énergie', ['Vidé', 'Faible', 'Normale', 'Bonne', 'Au top']], ['motiv', 'Motivation', ['Aucune', 'Faible', 'Normale', 'Bonne', 'À fond']], ['stress', 'Stress', ['Très bas', 'Bas', 'Moyen', 'Élevé', 'Très élevé']], ['sore', 'Courbatures', ['Aucune', 'Légères', 'Moyennes', 'Fortes', 'Très fortes']]];
+const PAINZ = ['Épaule', 'Coude', 'Poignet', 'Lombaires', 'Hanche', 'Genou', 'Cheville'];
+const ckBad = (c, k) => (c[k] == null ? null : (k === 'stress' || k === 'sore') ? (c[k] - 1) / 4 : (5 - c[k]) / 4);
+const FAT_LV = [['Faible', 'var(--lime)'], ['Modérée', 'var(--muted2)'], ['Élevée', 'var(--orange)'], ['Persistante', 'var(--red)']];
+function e1Best(exId, from, to) { let b = 0; S.history.forEach((h) => { if (h.date < from || h.date > to) return; h.entries.forEach((e) => { if (e.exId !== exId) return; e.sets.forEach((s) => { if (s.type !== 'W' && s.reps > 0) b = Math.max(b, e1rm(s.kg, s.reps)); }); }); }); return b; }
+let FMEMO = {};
+function fatigueRaw(t) {
+  if (FMEMO[t]) return FMEMO[t]; const res = fatigueRaw0(t); FMEMO[t] = res; return res;
+}
+function fatigueRaw0(t) {
+  const sig = []; const add = (grp, name, v, w, txt) => { if (v == null || isNaN(v)) return; sig.push({ grp: grp, name: name, v: Math.max(0, Math.min(1, v)), w: w, txt: txt }); };
+  // ressenti : moyenne des 3 derniers jours, jamais un seul jour
+  const days = [t, addDays(t, -1), addDays(t, -2)]; const cks = days.map((d) => S.checkin[d]).filter((x) => x);
+  const avgK = (k) => { const v = cks.map((c) => ckBad(c, k)).filter((x) => x != null); return v.length ? v.reduce((a, x) => a + x, 0) / v.length : null; };
+  if (cks.length) { CK.forEach((c) => { const v = avgK(c[0]); add(c[0] === 'sore' ? 'rec' : 'gen', c[1], v, c[0] === 'sore' ? 1 : 0.8, cks.length + ' jour' + (cks.length > 1 ? 's' : '') + ' de check-in'); }); }
+  const sl = days.map((d) => S.recov[d] && S.recov[d].sleep).filter((x) => x); if (sl.length) { const m = sl.reduce((a, x) => a + x, 0) / sl.length; add('gen', 'Heures de sommeil', (8 - m) / 3, 1, fmtH(Math.round(m * 4) / 4) + ' en moyenne'); }
+  const rs = recovState(S.recov[t] ? t : addDays(t, -1)); if (rs && rs.r.hr) add('rec', 'FC au repos', rs.dh / 8, 0.8, (rs.dh >= 0 ? '+' : '−') + nf(Math.abs(rs.dh), 0) + ' bpm vs ta moyenne');
+  // charge : aiguë (7 j) contre chronique (moyenne 28 j)
+  const setsIn = (a, b) => S.history.filter((h) => h.date >= a && h.date <= b).reduce((x, h) => x + sessionStats(h).sets, 0);
+  const ac = setsIn(addDays(t, -6), t), ch = setsIn(addDays(t, -27), t) / 4; if (ch >= 10) add('gen', 'Charge 7 j / 28 j', (ac / ch - 1) / 0.5, 1, 'ratio ' + nf(ac / ch, 2) + ' (' + ac + ' séries cette semaine, ' + nf(ch, 0) + ' en moyenne)');
+  // neuromusculaire : tendance des performances, proximité de l'échec, séries lourdes
+  const ids = Array.from(new Set(S.history.filter((h) => h.date > addDays(t, -14) && h.date <= t).flatMap((h) => h.entries.map((e) => e.exId))));
+  const tr = ids.map((id) => { const a = e1Best(id, addDays(t, -13), t), b = e1Best(id, addDays(t, -41), addDays(t, -14)); return a && b ? a / b - 1 : null; }).filter((x) => x != null);
+  if (tr.length >= 3) { const m = tr.reduce((a, x) => a + x, 0) / tr.length; add('neu', 'Tendance des performances', -m / 0.04, 1.2, (m >= 0 ? '+' : '−') + nf(Math.abs(m * 100), 1) + ' % sur le 1RM estimé (2 sem. vs 4 précédentes)'); }
+  let hard = 0, tot = 0, heavy = 0; S.history.filter((h) => h.date > addDays(t, -7) && h.date <= t).forEach((h) => h.entries.forEach((e) => { const b = e1Best(e.exId, addDays(t, -90), t); e.sets.forEach((s) => { if (s.type === 'W' || !(s.reps > 0)) return; tot++; if (s.type === 'F' || (s.rpe && s.rpe >= 9.5)) hard++; if (b && s.kg / b >= 0.85) heavy++; }); }));
+  if (tot >= 8) { add('neu', 'Séries proches de l’échec', (hard / tot - 0.15) / 0.35, 0.8, Math.round(hard / tot * 100) + ' % des séries à RIR 0 ou à l’échec'); add('neu', 'Séries lourdes (≥ 85 %)', (heavy / tot - 0.2) / 0.4, 0.6, heavy + ' séries lourdes sur ' + tot); }
+  const sc = (g) => { const x = sig.filter((s) => s.grp === g); if (!x.length) return null; const w = x.reduce((a, s) => a + s.w, 0); return Math.round(x.reduce((a, s) => a + s.v * s.w, 0) / w * 100); };
+  const gen = sc('gen'), neu = sc('neu'), rec0 = sc('rec');
+  const parts = [gen, neu, rec0].filter((x) => x != null); const idx = parts.length ? Math.round(parts.reduce((a, x) => a + x, 0) / parts.length) : null;
+  const recov = parts.length ? Math.max(0, 100 - Math.round((idx * 0.7) + ((rec0 != null ? rec0 : idx) * 0.3))) : null;
+  const th = S.eng.th; const high = sig.filter((s) => s.v >= 0.6).length;
+  let lv = idx == null ? null : idx >= th.high ? 2 : idx >= th.mod ? 1 : 0;
+  const capped = lv === 2 && (high < 2 || parts.length < 2); if (capped) lv = 1; // un seul indicateur ne suffit jamais
+  return { sig: sig, gen: gen, neu: neu, rec: recov, idx: idx, lv: lv, capped: capped, conf: sig.length >= 7 ? 'bonne' : sig.length >= 4 ? 'moyenne' : 'faible' };
+}
+function fatigue(t) {
+  const f = fatigueRaw(t); if (f.lv == null) return f;
+  let n = 0; for (let i = 1; i <= 6; i++) { const g = fatigueRaw(addDays(t, -i)); if (g.lv === 2) n++; }
+  if (f.lv === 2 && n >= S.eng.th.days - 1) f.lv = 3; f.highDays = n + (f.lv >= 2 ? 1 : 0);
+  const pain = (S.checkin[t] || S.checkin[addDays(t, -1)] || {}).pain || []; f.pain = pain;
+  f.reco = [['Feu vert : suis ton plan, la progression est autorisée si tes séries de la dernière fois étaient réussies.', 'Séance prévue, sans chercher de record. Garde 2 reps en réserve (RIR 2) et pas de hausse de charge si la dernière séance était juste.', 'Allège aujourd’hui : une série de moins par exercice, mêmes charges, au moins 3 reps en réserve. Pas d’échec.', 'Fatigue élevée depuis ' + f.highDays + ' jours : prends une semaine de décharge (volume −40 %, charges −10 %).'][f.lv]];
+  return f;
+}
+function painHits(ids, pain) { return ids.filter((id) => exInfo(id).joints.some((j) => pain.indexOf(j) >= 0)); }
+
+/* ---------- moteur : vues ---------- */
+function gauge(v, label, good) {
+  if (v == null) return '<div style="display:flex;flex-direction:column;align-items:center;gap:4px"><svg width="64" height="64" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="26" fill="none" stroke="var(--line)" stroke-width="7"/><text x="32" y="38" text-anchor="middle" fill="var(--muted)" font-size="16">–</text></svg><span class="xs muted" style="text-align:center">' + label + '</span></div>';
+  const C = 2 * Math.PI * 26; const bad = good ? 100 - v : v; const col = bad >= 55 ? 'var(--orange)' : bad >= 35 ? 'var(--muted2)' : 'var(--lime)';
+  return '<div style="display:flex;flex-direction:column;align-items:center;gap:4px"><svg width="64" height="64" viewBox="0 0 64 64" role="img" aria-label="' + label + ' ' + v + ' sur 100"><circle cx="32" cy="32" r="26" fill="none" stroke="var(--line)" stroke-width="7"/><circle cx="32" cy="32" r="26" fill="none" stroke="' + col + '" stroke-width="7" stroke-linecap="round" stroke-dasharray="' + (C * v / 100).toFixed(1) + ' ' + C.toFixed(1) + '" transform="rotate(-90 32 32)"/><text x="32" y="38" text-anchor="middle" fill="var(--fg)" font-size="17" font-weight="700" font-family="Space Grotesk, sans-serif">' + v + '</text></svg><span class="xs muted" style="text-align:center">' + label + '</span></div>';
+}
+function fatigueCard(t, full) {
+  const f = fatigue(t); const ck = S.checkin[t];
+  const btn = '<button class="btn sm ' + (ck ? '' : 'primary') + '" data-a="ckOpen">' + (ck ? 'Modifier' : 'Check-in (20 s)') + '</button>';
+  if (f.lv == null) return '<div class="card" style="gap:6px"><div class="row between"><b>Fatigue et récupération</b>' + btn + '</div><span class="small muted">Fais ton check-in du jour (sommeil, énergie, stress, motivation, courbatures). Avec tes séances, KAIZN estime ta fatigue.</span></div>';
+  const L = FAT_LV[f.lv];
+  let h = '<div class="card" style="gap:10px' + (f.lv >= 2 ? ';border:1px solid #5C4A2E' : '') + '"><div class="row between"><span style="display:flex;flex-direction:column"><span class="small muted">Fatigue</span><b style="font-size:18px;color:' + L[1] + '">' + L[0] + '</b></span>' + btn + '</div>' +
+    '<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px">' + gauge(f.gen, 'Fatigue générale') + gauge(f.neu, 'Fatigue neuromusc. estimée') + gauge(f.rec, 'Récupération globale', true) + '</div>' +
+    '<span class="small">' + f.reco[0] + '</span>' + (f.capped ? '<span class="xs muted">Un seul indicateur est dans le rouge : je reste à « modérée » tant qu’un deuxième ne le confirme pas.</span>' : '') +
+    (f.pain && f.pain.length ? '<div style="background:#3A1F1F;border-radius:12px;padding:10px 12px" class="small"><b style="color:var(--red)">Douleur déclarée : ' + esc(f.pain.join(', ')) + '.</b> La sécurité passe avant tout : évite les exercices qui chargent cette zone et remplace-les (B, C ou D). Si la douleur dure ou augmente, consulte.' + (function () { const nr = nextRoutine(); if (!nr) return ''; const hit = painHits(nr.r.items.map((i) => i.exId), f.pain); return hit.length ? '<br><span style="color:var(--fg)">Dans « ' + esc(nr.r.name) + ' » : ' + esc(hit.map((id) => exById(id).name).join(', ')) + '.</span>' : ''; })() + '</div>' : '') +
+    (f.lv === 3 && !deloadOn() ? '<button class="btn sm primary" data-a="deloadGo">Activer la décharge 7 jours</button>' : '');
+  if (full) h += '<details><summary class="small" style="cursor:pointer;color:var(--muted2)">Pourquoi ? ' + f.sig.length + ' indicateurs · fiabilité ' + f.conf + '</summary><div style="display:grid;grid-template-columns:minmax(0,1fr) 60px;gap:6px 8px;align-items:center;font-size:12px;margin-top:8px">' + f.sig.map((s) => '<span><b>' + s.name + '</b><br><span class="muted">' + esc(s.txt) + '</span></span><div class="bar" style="height:6px"><i style="width:' + Math.round(s.v * 100) + '%;background:' + (s.v >= 0.6 ? 'var(--orange)' : s.v >= 0.35 ? 'var(--muted2)' : 'var(--lime)') + '"></i></div>').join('') + '</div><span class="xs muted">Barre longue = signal de fatigue. Le ressenti est lissé sur 3 jours, la charge sur 4 semaines : aucune donnée isolée ne décide seule.</span></details>';
+  return h + '</div>';
+}
+function volCard(t) {
+  const R = volMuscles(addDays(t, -6), t); const mx = Math.max(26, Math.max.apply(null, MUSCLES.map((m) => R[m].eff)));
+  const al = volAlerts(t);
+  return '<div class="card" style="gap:8px"><div class="row between"><b>Volume par muscle · 7 jours</b><button class="btn sm ghost" data-a="engCfg">Seuils</button></div>' +
+    '<div style="display:grid;grid-template-columns:84px minmax(0,1fr) 40px;gap:8px;align-items:center;font-size:12px">' + MUSCLES.map((m) => { const r = R[m]; const L = r.lm; const z = ZONES[r.zone]; const pc = (v) => (Math.min(v, mx) / mx * 100).toFixed(1);
+      return '<span>' + m + '</span><div style="position:relative;height:12px;border-radius:6px;background:var(--card2);overflow:hidden" role="img" aria-label="' + m + ' ' + nf(r.dir) + ' séries directes et ' + nf(r.ind, 1) + ' indirectes, ' + z[0] + '"><i style="position:absolute;left:' + pc(L[1]) + '%;width:' + (pc(L[2]) - pc(L[1])).toFixed(1) + '%;top:0;bottom:0;background:rgba(198,242,78,.12)"></i><i style="position:absolute;left:0;top:2px;bottom:2px;border-radius:4px;width:' + pc(r.dir) + '%;background:' + z[1] + '"></i><i style="position:absolute;left:' + pc(r.dir) + '%;top:2px;bottom:2px;border-radius:0 4px 4px 0;width:' + (pc(r.dir + r.ind) - pc(r.dir)).toFixed(1) + '%;background:' + z[1] + ';opacity:.45"></i><i style="position:absolute;left:' + pc(L[3]) + '%;top:0;bottom:0;width:2px;background:var(--red);opacity:.6"></i></div><span style="text-align:right;font-weight:600">' + nf(r.eff, 1) + '</span>'; }).join('') + '</div>' +
+    '<span class="xs muted">Plein : séries directes. Clair : séries indirectes (muscles secondaires, ex. développé couché = pecs + ½ triceps + ½ épaules avant). Bande verte : ta zone optimale. Trait rouge : maximum récupérable.</span>' +
+    al.map((a) => '<span class="small" style="color:' + (a[0] === 2 ? 'var(--red)' : 'var(--orange)') + '">' + esc(a[1]) + '</span>').join('') +
+    '<details><summary class="small" style="cursor:pointer;color:var(--muted2)">Détail : reps, tonnage, intensité, RIR</summary><div style="display:grid;grid-template-columns:84px repeat(4,minmax(0,1fr));gap:4px 6px;font-size:11px;margin-top:8px"><span class="muted">Muscle</span><span class="muted">Reps</span><span class="muted">Tonnage</span><span class="muted">Intensité</span><span class="muted">RIR moy.</span>' + MUSCLES.filter((m) => R[m].dir).map((m) => { const r = R[m]; return '<span>' + m + '</span><span>' + r.reps + '</span><span>' + nf(r.ton / 1000, 1) + ' t</span><span>' + (r.intAvg ? Math.round(r.intAvg * 100) + ' %' : '–') + '</span><span>' + (r.rirAvg != null ? nf(r.rirAvg, 1) : '–') + '</span>'; }).join('') + '</div><span class="xs muted">Intensité : charge moyenne en % de ton meilleur 1RM estimé. RIR : reps en réserve, tiré de ton RPE (RIR = 10 − RPE).</span></details></div>';
+}
+function curProgram() {
+  const nr = nextRoutine(); if (!nr) return null; const p = nr.path || []; return { r: nr.r, path: p, cycle: p[0] && /^Cycle/.test(p[0]) ? p[0] : null, meso: p.find((x) => /^Méso/.test(x)) || null, week: p.find((x) => /^Semaine/.test(x)) || null };
+}
+function adherence(t) { const plan = Math.max(1, S.prefs.trainDays.length) * 4; const n = new Set(S.history.filter((h) => h.date > addDays(t, -28) && h.date <= t).map((h) => h.date)).size; return { n: n, plan: plan, pc: Math.min(100, Math.round(n / plan * 100)) }; }
+function vEngine() {
+  const t = today(); const cp = curProgram(); const ad = adherence(t);
+  const ids = Array.from(new Set(S.history.filter((h) => h.date > addDays(t, -28)).flatMap((h) => h.entries.map((e) => e.exId))));
+  const prog = ids.map((id) => { const a = e1Best(id, addDays(t, -27), t), b = e1Best(id, addDays(t, -83), addDays(t, -28)); return { id: id, a: a, b: b, d: a && b ? a / b - 1 : null }; }).filter((x) => x.d != null && exInfo(x.id).cx).sort((x, y) => y.a - x.a).slice(0, 6);
+  const w7 = periodStats(addDays(t, -6), t), w0 = periodStats(addDays(t, -13), addDays(t, -7)); const a7 = avg7(t) || lastWeight(); const sl = weightSlope();
+  return backBtn('train', 'Muscu') + '<h1>Tableau de bord</h1><span class="small muted">Le moteur suit des règles fixes et t’explique chaque choix. Ordre des priorités : sécurité, récupération, cohérence, progression, personnalisation.</span>' +
+    '<div class="card" style="gap:6px"><span class="small muted">Programme en cours</span>' + (cp ? '<b style="font-size:17px">' + esc(cp.cycle || cp.path[0] || 'Mes programmes') + '</b><span class="small">' + esc([cp.meso, cp.week].filter((x) => x).join(' · ') || 'Hors cycle') + '</span><div class="row between" style="background:var(--card2);border-radius:12px;padding:10px 12px"><span style="display:flex;flex-direction:column"><span class="xs muted">Prochaine séance</span><b>' + esc(cp.r.name) + '</b><span class="xs muted">' + cp.r.items.length + ' exercices · ' + nextTrainTxt() + '</span></span><button class="btn sm primary" data-a="start" data-id="' + cp.r.id + '">Go</button></div>' : '<span class="small">Aucun programme. Crée-en un ou génère un cycle depuis un programme type.</span>') + '</div>' +
+    fatigueCard(t, true) + volCard(t) +
+    '<div class="card" style="gap:8px"><b>Progression des charges · 4 semaines</b>' + (prog.length ? '<div style="display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px 10px;font-size:13px;align-items:center">' + prog.map((x) => '<span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(exById(x.id).name) + '</span><span class="muted">' + nf(x.a, 1) + ' kg</span><span style="font-weight:700;color:' + (x.d > 0.005 ? 'var(--lime)' : x.d < -0.02 ? 'var(--orange)' : 'var(--muted2)') + '">' + (x.d >= 0 ? '+' : '−') + nf(Math.abs(x.d * 100), 1) + ' %</span>').join('') + '</div><span class="xs muted">1RM estimé des 4 dernières semaines contre les 8 précédentes, exercices polyarticulaires.</span>' : '<span class="small muted">Il faut au moins 4 semaines d’historique.</span>') + '</div>' +
+    '<div class="grid2"><div class="card" style="gap:4px"><span class="small muted">Assiduité 28 j</span><span class="big" style="font-size:24px">' + ad.pc + ' %</span><span class="xs muted">' + ad.n + ' séances sur ' + ad.plan + ' prévues</span></div><div class="card" style="gap:4px"><span class="small muted">Tonnage 7 j</span><span class="big" style="font-size:24px">' + nf(w7.vol / 1000, 1) + ' t</span>' + deltaTxt(w7.vol, w0.vol, 'xs') + '</div><div class="card" style="gap:4px"><span class="small muted">Poids moyen 7 j</span><span class="big" style="font-size:24px">' + nf(a7, 1) + ' kg</span><span class="xs muted">' + (sl >= 0 ? '+' : '−') + nf(Math.abs(sl), 1) + ' kg / semaine</span></div><div class="card" style="gap:4px"><span class="small muted">Séances 7 j</span><span class="big" style="font-size:24px">' + w7.n + '</span><span class="xs muted">' + w7.sets + ' séries de travail</span></div></div>' +
+    '<button class="btn block" data-a="go" data-v="progress">Historique et records</button>';
 }
 
 /* ---------- TDEE ---------- */
@@ -694,7 +858,7 @@ function vToday() {
   const next = nextRoutine();
   const C = 2 * Math.PI * 40;
   return setupCard() + (S.example ? '<div class="banner"><span>Données d’exemple pour la démo. Tout se modifie et reste dans ce navigateur.</span><button class="btn sm" data-a="clearEx">Partir de zéro</button></div>' : '') +
-  '<div class="row between"><div><div class="muted small">' + esc(fmtLong(t)) + '</div><h1>Salut Jimmy</h1></div><button class="btn ghost" style="width:44px;padding:0" aria-label="Réglages" data-a="go" data-v="settings">' + ico('gear', 20) + '</button></div>' + quoteCard(quoteOf(t), true) + formCard(t) + deloadCard() + S.goals.slice(0, 2).map((g) => goalCard(g, true)).join('') +
+  '<div class="row between"><div><div class="muted small">' + esc(fmtLong(t)) + '</div><h1>Salut Jimmy</h1></div><button class="btn ghost" style="width:44px;padding:0" aria-label="Réglages" data-a="go" data-v="settings">' + ico('gear', 20) + '</button></div>' + quoteCard(quoteOf(t), true) + formCard(t) + fatigueCard(t) + deloadCard() + S.goals.slice(0, 2).map((g) => goalCard(g, true)).join('') +
   (doneToday ? '<div class="card"><div class="row between"><span class="small muted">Pesée du jour</span><button class="btn sm" data-a="go" data-v="weigh">Modifier</button></div><div class="row"><span class="big" style="font-size:22px">' + nf(last.kg, 1) + ' kg</span><span class="muted">· ventre ' + nf(last.waist, 1) + ' cm</span></div></div>'
     : '<button class="btn primary block" style="justify-content:space-between;min-height:60px;padding:0 16px" data-a="go" data-v="weigh"><span style="display:flex;flex-direction:column;align-items:flex-start"><span>Pesée du matin</span><span style="font-size:12px;font-weight:500">' + (last ? 'Dernière : ' + nf(last.kg, 1) + ' kg · ventre ' + nf(last.waist, 1) + ' cm' : 'Aucune pesée') + '</span></span><span>Saisir</span></button>') +
   '<div class="card"><div class="row" style="gap:16px"><svg width="96" height="96" viewBox="0 0 96 96" role="img" aria-label="' + df.kcal + ' kcal sur ' + tg.kcal + '"><circle cx="48" cy="48" r="40" fill="none" stroke="var(--line)" stroke-width="10"/><circle cx="48" cy="48" r="40" fill="none" stroke="var(--orange)" stroke-width="10" stroke-linecap="round" stroke-dasharray="' + (C * frac).toFixed(1) + ' ' + C.toFixed(1) + '" transform="rotate(-90 48 48)"/></svg>' +
@@ -858,7 +1022,7 @@ function vTrain() {
     }
   });
   walk(S.tree, 0);
-  return deloadCard() + '<h1>Entraînement</h1><div class="grid3"><button class="btn primary sm" style="min-height:44px" data-a="go" data-v="templates">Programme type</button><button class="btn sm" style="min-height:44px" data-a="newFolder">+ Dossier</button><button class="btn sm" style="min-height:44px" data-a="startEmpty">Séance libre</button></div><button class="btn sm ghost block" data-a="libOpen">' + ico('db', 16) + 'Mes exercices : modifier, supprimer, remplacements</button>' +
+  return deloadCard() + '<h1>Entraînement</h1><div class="grid3"><button class="btn primary sm" style="min-height:44px" data-a="go" data-v="templates">Programme type</button><button class="btn sm" style="min-height:44px" data-a="newFolder">+ Dossier</button><button class="btn sm" style="min-height:44px" data-a="startEmpty">Séance libre</button></div><button class="btn block" style="min-height:48px;justify-content:space-between;border:1px solid #3A4A1C" data-a="go" data-v="engine"><span class="row" style="gap:8px">' + ico('spark', 18) + '<b>Tableau de bord</b></span><span class="xs muted">fatigue, volume, progression</span></button><button class="btn sm ghost block" data-a="libOpen">' + ico('db', 16) + 'Mes exercices : modifier, supprimer, remplacements</button>' +
     '<h2 class="sec">Mes programmes</h2><div style="display:flex;flex-direction:column;gap:4px;margin-top:-8px">' + (rows.join('') || '<p class="muted">Aucun programme. Crée un dossier ou pars d’un programme type.</p>') + '</div>' +
     '<p class="xs muted">Jusqu’à 4 niveaux de dossiers. Le bouton ⋯ d’un dossier permet d’ajouter un sous-dossier ou une séance, de le renommer, dupliquer, copier, coller ou supprimer.</p>';
 }
@@ -1110,6 +1274,28 @@ function vTrophies() {
 }
 
 /* ---------- sheets ---------- */
+
+function exDbHtml(id) {
+  const I = exInfo(id);
+  return '<div style="display:flex;flex-direction:column;gap:6px"><b class="small">Fiche technique</b><span class="xs muted">' + MV[I.mv] + ' · ' + (I.cx ? 'polyarticulaire' : 'isolation') + ' · difficulté ' + ['', 'facile', 'moyenne', 'technique'][I.diff] + (I.joints.length ? ' · sollicite : ' + I.joints.join(', ').toLowerCase() : '') + '</span>' + (I.cue ? '<span class="small" style="background:var(--card2);border-radius:10px;padding:8px 10px">' + esc(I.cue) + '</span>' : '') +
+    '<div class="row wrap" style="gap:6px"><button class="chip' + (I.cx ? ' on' : '') + '" data-a="exCx" data-v="1">Polyarticulaire</button><button class="chip' + (I.cx ? '' : ' on') + '" data-a="exCx" data-v="0">Isolation</button></div>' +
+    '<span class="xs muted">Muscles secondaires (comptés pour ½ série dans ton volume). Touche pour changer.</span><div class="row wrap" style="gap:6px">' + MUSCLES.filter((m) => m !== I.muscle).map((m) => { const v = I.sec[m] || 0; return '<button class="chip' + (v ? ' on' : '') + '" data-a="exSec" data-v="' + m + '">' + m + (v ? ' ' + (v === 1 ? '×1' : v === 0.75 ? '¾' : v === 0.5 ? '½' : '¼') : '') + '</button>'; }).join('') + '</div></div>';
+}
+function ckSheet() {
+  const c = sheet.d; const sl = (S.recov[today()] || {}).sleep;
+  return '<div class="row between"><h2>Check-in du jour</h2><button class="btn sm" style="width:40px;padding:0" aria-label="Fermer" data-a="closeSheet">' + ico('x', 18) + '</button></div><span class="small muted">20 secondes, idéalement le matin. Le moteur lisse sur 3 jours : une mauvaise journée isolée ne change pas ton plan.</span>' +
+    '<div><label for="ck-sleep">Sommeil cette nuit (heures)</label><input id="ck-sleep" inputmode="decimal" value="' + (sl ? nf(sl, 2) : '') + '" placeholder="ex. 7,5"></div>' +
+    CK.map((k) => '<div style="display:flex;flex-direction:column;gap:6px"><span class="small" style="font-weight:600">' + k[1] + (c[k[0]] ? ' · <span style="color:var(--lime)">' + k[2][c[k[0]] - 1] + '</span>' : '') + '</span><div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px">' + [1, 2, 3, 4, 5].map((v) => '<button class="chip' + (c[k[0]] === v ? ' on' : '') + '" style="justify-content:center" aria-label="' + k[1] + ' : ' + k[2][v - 1] + '" data-a="ckSet" data-k="' + k[0] + '" data-v="' + v + '">' + v + '</button>').join('') + '</div><div class="row between xs muted"><span>' + k[2][0] + '</span><span>' + k[2][4] + '</span></div></div>').join('') +
+    '<div style="display:flex;flex-direction:column;gap:6px"><span class="small" style="font-weight:600">Douleur articulaire ?</span><div class="row wrap" style="gap:6px">' + PAINZ.map((z) => '<button class="chip' + (c.pain.indexOf(z) >= 0 ? ' on' : '') + '" style="' + (c.pain.indexOf(z) >= 0 ? 'background:var(--red);border-color:var(--red)' : '') + '" data-a="ckPain" data-v="' + z + '">' + z + '</button>').join('') + '</div><span class="xs muted">Une douleur (pas une courbature) : je te signale les exercices qui chargent cette zone.</span></div>' +
+    '<button class="btn primary" data-a="ckOk">Enregistrer</button>';
+}
+function engCfgSheet() {
+  const th = S.eng.th;
+  return '<div class="row between"><h2>Seuils du moteur</h2><button class="btn sm" style="width:40px;padding:0" aria-label="Fermer" data-a="closeSheet">' + ico('x', 18) + '</button></div>' +
+    '<b class="small">Alertes de fatigue (indice 0 à 100)</b><div class="grid3"><div><label for="th-mod">Modérée dès</label><input id="th-mod" inputmode="numeric" value="' + th.mod + '"></div><div><label for="th-high">Élevée dès</label><input id="th-high" inputmode="numeric" value="' + th.high + '"></div><div><label for="th-days">Persistante après (jours)</label><input id="th-days" inputmode="numeric" value="' + th.days + '"></div></div>' +
+    '<b class="small">Volume par semaine (séries effectives)</b><span class="xs muted">Min = minimum efficace · Opt = zone optimale · Max = maximum récupérable.</span><div style="display:grid;grid-template-columns:84px repeat(4,minmax(0,1fr));gap:4px 6px;align-items:center;font-size:12px"><span></span><span class="xs muted">Min</span><span class="xs muted">Opt. de</span><span class="xs muted">Opt. à</span><span class="xs muted">Max</span>' + MUSCLES.map((m) => '<span>' + m + '</span>' + lmOf(m).map((v, i) => '<input id="lm-' + MUSCLES.indexOf(m) + '-' + i + '" inputmode="numeric" aria-label="' + m + ' seuil ' + (i + 1) + '" value="' + v + '" style="padding:6px;min-height:36px">').join('')).join('') + '</div>' +
+    '<div class="row" style="gap:8px"><button class="btn primary" style="flex:1" data-a="engCfgOk">Enregistrer</button><button class="btn" data-a="engCfgReset">Valeurs conseillées</button></div>';
+}
 let scanStream = null, scanTimer = null;
 function stopScan() { if (scanTimer) { clearInterval(scanTimer); scanTimer = null; } if (scanStream) { scanStream.getTracks().forEach((t) => t.stop()); scanStream = null; } }
 function startScan() {
@@ -1172,9 +1358,13 @@ function renderSheet() {
     body = '<div class="row between"><h2>' + esc(e.name) + '</h2><button class="btn sm" style="width:40px;padding:0" aria-label="Fermer" data-a="closeSheet">' + ico('x', 18) + '</button></div><span class="xs muted">' + esc(e.muscle) + ' · ' + esc(e.gear) + (e.note ? ' · ' + esc(e.note) : '') + '</span><div class="photo" style="height:200px">' + photoHtml(e) + '</div>' +
       '<label class="btn primary block filebtn" style="min-height:52px">' + ico('cam') + (e.photo ? 'Changer la photo' : 'Prendre ou choisir une photo') + '<input type="file" accept="image/*" id="ex-photo"></label>' +
       (e.photo ? '<button class="btn block" style="color:var(--red)" data-a="exPhotoDel">Retirer la photo</button>' : '') + '<span class="xs muted">Prends ta machine en photo pour la reconnaître vite à la salle. La photo est gardée avec tes données.</span>' +
-      '<div><label for="ei-name">Nom</label><input id="ei-name" value="' + esc(e.name) + '" data-ch="exName"></div><div class="row wrap" style="gap:6px">' + MUSCLES.map((m) => '<button class="chip' + (e.muscle === m ? ' on' : '') + '" data-a="exSet" data-k="muscle" data-v="' + m + '">' + m + '</button>').join('') + '</div><div class="row wrap" style="gap:6px">' + GEAR.map((m) => '<button class="chip' + (e.gear === m ? ' on' : '') + '" data-a="exSet" data-k="gear" data-v="' + m + '">' + m + '</button>').join('') + '</div>' +
+      '<div><label for="ei-name">Nom</label><input id="ei-name" value="' + esc(e.name) + '" data-ch="exName"></div><div class="row wrap" style="gap:6px">' + MUSCLES.map((m) => '<button class="chip' + (e.muscle === m ? ' on' : '') + '" data-a="exSet" data-k="muscle" data-v="' + m + '">' + m + '</button>').join('') + '</div><div class="row wrap" style="gap:6px">' + GEAR.map((m) => '<button class="chip' + (e.gear === m ? ' on' : '') + '" data-a="exSet" data-k="gear" data-v="' + m + '">' + m + '</button>').join('') + '</div>' + exDbHtml(sheet.id) +
       '<div style="display:flex;flex-direction:column;gap:6px"><b class="small">Remplacements par défaut</b><span class="xs muted">A = cet exercice. B, C, D sont proposés automatiquement quand tu l’ajoutes à un programme.</span><div class="row small" style="gap:8px"><span class="optn on" style="display:inline-flex;align-items:center;justify-content:center">A</span>' + esc(e.name) + '</div>' + (e.alts || []).map((a, k) => '<div class="row between small" style="gap:8px"><span class="row" style="gap:8px"><span class="optn" style="display:inline-flex;align-items:center;justify-content:center">' + 'BCD'[k] + '</span>' + esc(exById(a).name) + '</span><button class="btn sm" style="width:32px;min-height:32px;padding:0" aria-label="Retirer" data-a="lAltDel" data-k="' + k + '">' + ico('x', 14) + '</button></div>').join('') + ((e.alts || []).length < 3 ? '<button class="btn sm ghost" data-a="lAltAdd">+ Ajouter un remplacement</button>' : '') + '</div>' +
       '<div class="row" style="gap:8px"><button class="btn sm" style="flex:1" data-a="lRep">Remplacer partout</button><button class="btn sm" style="flex:1;color:var(--red)" data-a="lDel">' + (sheet.confirm ? 'Confirmer' : 'Supprimer') + '</button></div><span class="xs muted">« Remplacer partout » change cet exercice dans tous tes programmes. Ton historique est gardé.</span>';
+  } else if (sheet.k === 'checkin') {
+    body = ckSheet();
+  } else if (sheet.k === 'engCfg') {
+    body = engCfgSheet();
   } else if (sheet.k === 'exMenu') {
     body = [['up', 'Monter l’exercice', 'exUp'], ['down', 'Descendre l’exercice', 'exDown'], ['plus', 'Ajouter les échauffements auto', 'exWarm'], ['cam', 'Photo de l’exercice', 'exInfoS'], ['del', 'Retirer l’exercice', 'exDel']].map((x) => '<button class="opt" style="justify-content:flex-start;gap:14px' + (x[2] === 'exDel' ? ';color:var(--red)' : '') + '" data-a="' + x[2] + '">' + ico(x[0]) + x[1] + '</button>').join('');
   } else if (sheet.k === 'folder') {
@@ -1210,9 +1400,10 @@ function renderSheet() {
 }
 
 /* ---------- render ---------- */
-const VIEWS = { cycle: vCycle, tdee: vTdee, months: vMonths, month: vMonth, today: vToday, weigh: vWeigh, train: vTrain, templates: vTemplates, editor: vEditor, library: vLibrary, newex: vNewEx, session: vSession, nutrition: vNutrition, addfood: vAddFood, progress: vProgress, bilan: vBilan, analysis: vAnalysis, trophies: vTrophies, body: vBody, settings: vSettings };
-const TAB = { cycle: 'train', tdee: 'nutrition', months: 'progress', month: 'progress', today: 'today', weigh: 'today', train: 'train', templates: 'train', editor: 'train', library: 'train', newex: 'train', session: 'train', nutrition: 'nutrition', addfood: 'nutrition', progress: 'progress', bilan: 'progress', analysis: 'progress', trophies: 'trophies', body: 'body', settings: 'today' };
+const VIEWS = { engine: vEngine, cycle: vCycle, tdee: vTdee, months: vMonths, month: vMonth, today: vToday, weigh: vWeigh, train: vTrain, templates: vTemplates, editor: vEditor, library: vLibrary, newex: vNewEx, session: vSession, nutrition: vNutrition, addfood: vAddFood, progress: vProgress, bilan: vBilan, analysis: vAnalysis, trophies: vTrophies, body: vBody, settings: vSettings };
+const TAB = { engine: 'train', cycle: 'train', tdee: 'nutrition', months: 'progress', month: 'progress', today: 'today', weigh: 'today', train: 'train', templates: 'train', editor: 'train', library: 'train', newex: 'train', session: 'train', nutrition: 'nutrition', addfood: 'nutrition', progress: 'progress', bilan: 'progress', analysis: 'progress', trophies: 'trophies', body: 'body', settings: 'today' };
 function render() {
+  FMEMO = {};
   const v = S.ui.view in VIEWS ? S.ui.view : 'today';
   $('#app').className = 'v-' + v; $('#app').innerHTML = VIEWS[v]();
   const tab = v === 'weigh' && S.ui.from === 'body' ? 'body' : TAB[v];
@@ -1383,6 +1574,15 @@ const A = {
   tdSex: (d) => { S.prefs.sex = d.v; save(); render(); },
   tdAct: (d) => { S.prefs.activity = d.v; save(); render(); },
   tdUse: (d) => { const c = tdeeCalc(); const pl = c.plans && c.plans.find((x) => x.key === d.v); if (!pl) return; S.targets.kcal = pl.kcal; S.targets.protKg = pl.pk; S.targets.fatKg = pl.fk; S.targets.rate = pl.rate; S.ui.calWk = weekStart(today()); save(); render(); toast(pl.name + ' : ' + nf(pl.kcal) + ' kcal par jour, objectif enregistré'); },
+  exCx: (d) => { const e = S.lib.find((x) => x.id === sheet.id); if (e) { e.cx = d.v === '1'; if (!e.cx && !e.sec) e.sec = {}; save(); render(); } },
+  exSec: (d) => { const e = S.lib.find((x) => x.id === sheet.id); if (!e) return; const cur = Object.assign({}, exInfo(e.id).sec); const v = cur[d.v] || 0; const nx = v === 0 ? 0.5 : v === 0.5 ? 0.25 : 0; if (nx) cur[d.v] = nx; else delete cur[d.v]; e.sec = cur; save(); render(); },
+  ckOpen: () => { const c = S.checkin[today()] || {}; sheet = { k: 'checkin', d: Object.assign({ pain: [] }, JSON.parse(JSON.stringify(c))) }; renderSheet(); },
+  ckSet: (d) => { sheet.d[d.k] = +d.v; const y = $('#ck-sleep'); sheet.sl = y ? y.value : sheet.sl; renderSheet(); if (sheet.sl != null && $('#ck-sleep')) $('#ck-sleep').value = sheet.sl; },
+  ckPain: (d) => { const p = sheet.d.pain; const i = p.indexOf(d.v); if (i >= 0) p.splice(i, 1); else p.push(d.v); const y = $('#ck-sleep'); sheet.sl = y ? y.value : sheet.sl; renderSheet(); if (sheet.sl != null && $('#ck-sleep')) $('#ck-sleep').value = sheet.sl; },
+  ckOk: () => { const c = sheet.d; if (CK.some((k) => !c[k[0]])) { toast('Réponds aux 5 questions'); return; } const sl = num($('#ck-sleep').value); const t = today(); if (sl > 0 && sl < 16) S.recov[t] = Object.assign({}, S.recov[t] || {}, { sleep: sl }); S.checkin[t] = { sleepQ: c.sleepQ, energy: c.energy, motiv: c.motiv, stress: c.stress, sore: c.sore, pain: c.pain.slice() }; sheet = null; save(); render(); const f = fatigue(t); toast('Check-in enregistré · fatigue ' + (f.lv != null ? FAT_LV[f.lv][0].toLowerCase() : '')); },
+  engCfg: () => { sheet = { k: 'engCfg' }; renderSheet(); },
+  engCfgOk: () => { const g = (id) => parseInt($('#' + id).value, 10); const mod = g('th-mod'), high = g('th-high'), days = g('th-days'); if (!(mod > 0 && high > mod && high <= 100 && days >= 1 && days <= 14)) { toast('Seuils de fatigue à vérifier'); return; } const lm = {}; for (let i = 0; i < MUSCLES.length; i++) { const v = [0, 1, 2, 3].map((k) => g('lm-' + i + '-' + k)); if (v.some((x) => isNaN(x) || x < 0) || v[1] > v[2] || v[2] > v[3] || v[0] > v[1]) { toast(MUSCLES[i] + ' : valeurs à vérifier'); return; } lm[MUSCLES[i]] = v; } S.eng.th = { mod: mod, high: high, days: days }; S.eng.lm = lm; sheet = null; save(); render(); toast('Seuils enregistrés'); },
+  engCfgReset: () => { S.eng.th = { mod: 35, high: 55, days: 3 }; S.eng.lm = {}; save(); render(); toast('Valeurs conseillées remises'); },
   exSet: (d) => { const e = S.lib.find((x) => x.id === sheet.id); if (e) { e[d.k] = d.v; save(); render(); } },
   lAltAdd: () => { S.ui.lId = sheet.id; pickFor = 'lalt'; sheet = null; S.ui.view = 'library'; render(); window.scrollTo(0, 0); },
   lAltDel: (d) => { const e = S.lib.find((x) => x.id === sheet.id); if (e && e.alts) { e.alts.splice(+d.k, 1); save(); render(); } },
@@ -1511,10 +1711,11 @@ window.onHealth = (r) => {
   Object.keys(r.recov || {}).forEach((d) => { const x = r.recov[d]; const cur = S.recov[d] || {}; S.recov[d] = { sleep: x.sleep != null ? x.sleep : cur.sleep, hr: x.hr != null ? x.hr : cur.hr }; });
   S.prefs.healthLast = Date.now(); save(); if (!sheet && S.ui.view !== 'session') render();
 };
+window.KZ = { fatigue: (t) => fatigue(t || today()), vol: (a, b) => volMuscles(a, b), exInfo: (id) => exInfo(id), S: () => S, addDays: addDays, today: today, reset: () => { FMEMO = {}; } };
 window.kaiznBack = () => {
   if (sheet) { sheet = null; renderSheet(); return true; }
   const v = S.ui.view; if (['today', 'train', 'nutrition', 'body', 'progress', 'trophies'].indexOf(v) >= 0) { if (v === 'today') return false; go('today'); return true; }
-  const up = { weigh: S.ui.from === 'body' ? 'body' : 'today', templates: 'train', editor: 'train', library: pickFor === 'session' || pickFor === 'salt' ? 'session' : S.ui.rid ? 'editor' : 'train', newex: 'library', session: 'today', addfood: 'nutrition', bilan: 'progress', analysis: 'bilan', months: 'progress', month: 'months', tdee: 'nutrition', cycle: 'templates', settings: 'today' };
+  const up = { weigh: S.ui.from === 'body' ? 'body' : 'today', templates: 'train', editor: 'train', library: pickFor === 'session' || pickFor === 'salt' ? 'session' : S.ui.rid ? 'editor' : 'train', newex: 'library', session: 'today', addfood: 'nutrition', bilan: 'progress', analysis: 'bilan', months: 'progress', month: 'months', tdee: 'nutrition', cycle: 'templates', engine: 'train', settings: 'today' };
   go(up[v] || 'today'); return true;
 };
 window.kaiznResume = () => { if (S.prefs.health) try { window.KaiznNative.fetchHealth(14); } catch (e) { /* ignore */ } pushReminders(); if (!sheet && S.ui.view !== 'session') render(); };
