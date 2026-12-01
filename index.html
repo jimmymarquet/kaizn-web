@@ -153,6 +153,7 @@ Object.assign(IC, {
   scale: 'M6 3h12a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3zM7.5 10a4.5 4.5 0 0 1 9 0zM12 10l2-2.5',
   tape: 'M3 11a7 7 0 1 0 14 0a7 7 0 1 0-14 0M10 9a2 2 0 1 0 0 4a2 2 0 1 0 0-4M17 11v7h5M19.5 18v-2.5M22 18v-2.5',
   shoe: 'M2 18h20v-1.5c0-1.6-1.1-2.7-3-3.2l-5-1.3L11 7H8.5L7 9.5H4.5L2 12.5zM2 21h20M9.5 11.5l1.2-1.2M12 12.5l1.2-1.2',
+  list: 'M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01',
   batt: 'M4 7h13a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zM22 10.5v3M11.5 8.5l-2.5 3.5h3.5l-2.5 3.5'
 });
 
@@ -562,7 +563,7 @@ function vEngine() {
     macroCard(cp) + fatigueCard(t, true) + volCard(t) + cmpCard(S.history.filter((h) => h.cmp).pop()) + journalCard() +
     '<div class="card" style="gap:8px"><b>Progression des charges · 4 semaines</b>' + (prog.length ? '<div style="display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px 10px;font-size:13px;align-items:center">' + prog.map((x) => '<span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(exById(x.id).name) + '</span><span class="muted">' + nf(x.a, 1) + ' kg</span><span style="font-weight:700;color:' + (x.d > 0.005 ? 'var(--lime)' : x.d < -0.02 ? 'var(--orange)' : 'var(--muted2)') + '">' + (x.d >= 0 ? '+' : '−') + nf(Math.abs(x.d * 100), 1) + ' %</span>').join('') + '</div><span class="xs muted">1RM estimé des 4 dernières semaines contre les 8 précédentes, exercices polyarticulaires.</span>' : '<span class="small muted">Il faut au moins 4 semaines d’historique.</span>') + '</div>' +
     '<div class="grid2"><div class="card" style="gap:4px"><span class="small muted">Assiduité 28 j</span><span class="big" style="font-size:24px">' + ad.pc + ' %</span><span class="xs muted">' + ad.n + ' séances sur ' + ad.plan + ' prévues</span></div><div class="card" style="gap:4px"><span class="small muted">Tonnage 7 j</span><span class="big" style="font-size:24px">' + nf(w7.vol / 1000, 1) + ' t</span>' + deltaTxt(w7.vol, w0.vol, 'xs') + '</div><div class="card" style="gap:4px"><span class="small muted">Poids moyen 7 j</span><span class="big" style="font-size:24px">' + nf(a7, 1) + ' kg</span><span class="xs muted">' + (sl >= 0 ? '+' : '−') + nf(Math.abs(sl), 1) + ' kg / semaine</span></div><div class="card" style="gap:4px"><span class="small muted">Séances 7 j</span><span class="big" style="font-size:24px">' + w7.n + '</span><span class="xs muted">' + w7.sets + ' séries de travail</span></div></div>' +
-    '<button class="btn block" data-a="go" data-v="progress">Historique et records</button>';
+    '<button class="btn block" data-a="hList">' + ico('list', 18) + 'Mes séances, une par une</button>';
 }
 
 /* ---------- moteur : progression ---------- */
@@ -799,6 +800,25 @@ function trophNext() {
   const close = () => { if (!el.parentNode) return; el.classList.add('out'); setTimeout(() => { el.remove(); trophBusy = false; trophNext(); }, 300); };
   el.addEventListener('click', close); document.body.appendChild(el); setTimeout(close, 4500);
   if (navigator.vibrate) { try { navigator.vibrate([60, 60, 60, 60, 160]); } catch (er) { /* not supported */ } }
+}
+
+
+/* ---------- journal des séances ---------- */
+function histPRs() { const best = {}; const out = {}; S.history.forEach((h) => { let n = 0; h.entries.forEach((e) => { let hit = false; e.sets.forEach((x) => { if (x.type === 'W' || !(x.reps > 0)) return; const v = e1rm(x.kg || 0, x.reps); if (best[e.exId] != null && v > best[e.exId] + 0.01) hit = true; if (best[e.exId] == null || v > best[e.exId]) best[e.exId] = v; }); if (hit) n++; }); out[h.id] = n; }); return out; }
+function vHistory() {
+  const q = (S.ui.hq || '').toLowerCase(); const lim = S.ui.hlim || 30; const prs = histPRs();
+  const all = S.history.map((h, i) => ({ h: h, i: i })).filter((o) => !q || o.h.name.toLowerCase().indexOf(q) >= 0 || o.h.entries.some((e) => exById(e.exId).name.toLowerCase().indexOf(q) >= 0)).reverse();
+  const list = all.slice(0, lim); let curM = ''; let out = '';
+  list.forEach((o) => { const h = o.h; const m = h.date.slice(0, 7); if (m !== curM) { curM = m; const n = all.filter((x) => x.h.date.slice(0, 7) === m).length; out += '<div class="row between" style="margin-top:6px"><b>' + MOIS[+m.slice(5, 7) - 1] + ' ' + m.slice(0, 4) + '</b><span class="xs muted">' + n + ' séance' + (n > 1 ? 's' : '') + '</span></div>'; }
+    const st = sessionStats(h); const open = S.ui.hOpen === h.id; const p = prs[h.id] || 0;
+    out += '<div class="card" style="gap:8px;padding:12px 14px"><button class="row between" style="text-align:left;gap:10px;width:100%" data-a="hOpen" data-id="' + h.id + '" aria-expanded="' + open + '"><span style="min-width:0;display:flex;flex-direction:column;gap:2px"><b style="font-size:15px">' + esc(h.name) + '</b><span class="xs muted">' + esc(fmtLong(h.date)) + (h.t ? ' · ' + h.t : '') + (h.dur ? ' · ' + Math.round(h.dur / 60) + ' min' : '') + '</span><span class="xs">' + h.entries.length + ' exercices · ' + st.sets + ' séries · <b>' + nf(st.vol) + ' kg</b>' + (h.rpe ? ' · ressenti ' + h.rpe + '/10' : '') + (p ? ' · <span style="color:var(--lime);font-weight:700">' + p + ' record' + (p > 1 ? 's' : '') + '</span>' : '') + '</span></span><span style="transform:rotate(' + (open ? 90 : 0) + 'deg);transition:transform .2s;display:flex">' + ico('chev') + '</span></button>';
+    if (open) { out += h.entries.map((e) => { const ex = exById(e.exId); return '<div style="display:flex;flex-direction:column;gap:3px;border-top:1px solid var(--line);padding-top:8px"><span class="small" style="font-weight:700">' + esc(ex.name) + '</span><span class="small">' + e.sets.map((x) => '<span style="white-space:nowrap;' + (x.type === 'W' ? 'color:var(--muted)' : '') + '">' + (x.type !== 'N' ? '<span style="color:' + stOf(x.type)[2] + ';font-weight:700">' + stOf(x.type)[0] + '</span> ' : '') + nf(x.kg, 1) + ' × ' + x.reps + (x.rpe ? ' @' + fmtRpe(x.rpe) : '') + '</span>').join(' · ') + '</span><span class="xs muted">Tonnage ' + nf(exVol(e)) + ' kg</span>' + (e.cmt ? '<span class="xs" style="color:var(--orange)">' + esc(e.cmt) + '</span>' : '') + '</div>'; }).join('') + (h.note ? '<div class="small" style="background:var(--card2);border-radius:10px;padding:8px 10px">Note : ' + esc(h.note) + '</div>' : '') + (h.cmp && h.cmp.length ? '<span class="xs muted">Prévu / réalisé : ' + h.cmp.filter((c) => c.v === 0).length + ' exercices sur ' + h.cmp.length + ' réussis</span>' : '') +
+      '<div class="row" style="gap:8px"><button class="btn sm" style="flex:1" data-a="hRedo" data-id="' + h.id + '">Refaire cette séance</button><button class="btn sm" style="flex:1;color:var(--red)" data-a="hDel" data-id="' + h.id + '">' + (S.ui.hDelAsk === h.id ? 'Confirmer la suppression' : 'Supprimer') + '</button></div>'; }
+    out += '</div>'; });
+  return backBtn('progress', 'Progrès') + '<div class="row between" style="align-items:flex-end"><h1>Mes séances</h1><span class="small muted">' + S.history.length + ' au total</span></div>' +
+    '<input placeholder="Chercher une séance ou un exercice" aria-label="Chercher une séance ou un exercice" value="' + esc(S.ui.hq || '') + '" data-ch="hq">' +
+    (out || '<div class="card"><span class="small muted">' + (q ? 'Aucune séance trouvée.' : 'Aucune séance enregistrée pour l’instant.') + '</span></div>') +
+    (all.length > lim ? '<button class="btn block" data-a="hMore">Voir plus (' + (all.length - lim) + ' restantes)</button>' : '');
 }
 
 /* ---------- TDEE ---------- */
@@ -1417,7 +1437,7 @@ function vProgress() {
   const pts = S.history.filter((h) => h.entries.some((e) => e.exId === cur)).slice(-12).map((h) => { const e = h.entries.find((x) => x.exId === cur); const w = e.sets.filter((s) => s.type !== 'W'); if (metric === '1rm') return Math.max.apply(null, w.map((s) => e1rm(s.kg, s.reps))); if (metric === 'top') return Math.max.apply(null, w.map((s) => s.kg)); if (metric === 'vol') return w.reduce((a, s) => a + s.kg * s.reps, 0); return w.reduce((a, s) => a + s.reps, 0); });
   const lastV = pts[pts.length - 1] || 0, firstV = pts[0] || 0; const unit = metric === 'reps' ? '' : ' kg';
   const recent = []; const bestE = {}; S.history.forEach((h) => h.entries.forEach((e) => { const w = e.sets.filter((s) => s.type !== 'W' && s.reps > 0); const old = bestE[e.exId]; let hit = null; w.forEach((s) => { const v = e1rm(s.kg, s.reps); if (old != null && v > old + 0.01 && !hit) hit = s; if (bestE[e.exId] == null || v > bestE[e.exId]) bestE[e.exId] = v; }); if (hit) recent.push({ id: e.exId, date: h.date, kg: hit.kg, reps: hit.reps }); }));
-  return '<div class="row between"><h1>Progrès</h1><button class="btn sm" style="color:var(--lime)" data-a="go" data-v="bilan">Bilan</button></div>' + scoresCard(t) +
+  return '<div class="row between"><h1>Progrès</h1><button class="btn sm" style="color:var(--lime)" data-a="go" data-v="bilan">Bilan</button></div>' + scoresCard(t) + '<button class="card" style="text-align:left;flex-direction:row;align-items:center;gap:12px;border:1px solid #3A4A1C" data-a="hList"><span style="color:var(--lime);display:flex">' + ico('list', 30) + '</span><span style="flex:1"><b>Mes séances</b><br><span class="small muted">' + S.history.length + ' séances · le détail de chaque entraînement</span></span>' + ico('chev') + '</button>' +
     (function () { const mk = t.slice(0, 7); const r = monthRange(mk); const st = periodStats(r[0], r[1]); return '<button class="card" style="text-align:left;flex-direction:row;align-items:center;gap:12px;border:1px solid #3A4A1C" data-a="go" data-v="months"><svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="var(--lime)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 5h16v15H4zM4 10h16M9 3v4M15 3v4"/></svg><span style="flex:1"><b>Rapports mensuels</b><br><span class="small muted">' + MOIS[+mk.slice(5, 7) - 1] + ' : ' + st.n + ' séance' + (st.n > 1 ? 's' : '') + ' · tous les mois consultables</span></span>' + ico('chev') + '</button>'; })() +
     '<div class="row between"><b style="font-size:17px">Mes objectifs</b><button class="btn sm primary" data-a="goalNew">+ Objectif</button></div>' + (S.goals.length ? S.goals.map((g) => goalCard(g)).join('') : '<div class="card"><span class="small muted">Fixe-toi un cap : une charge sur un exercice, un poids ou un tour de ventre. KAIZN calcule la date où tu y arrives à ton rythme actuel.</span></div>') + statsCard() +
     '<div class="row wrap" style="gap:6px">' + [['1rm', '1RM estimé'], ['top', 'Top set'], ['vol', 'Volume'], ['reps', 'Reps']].map((m) => '<button class="chip' + (m[0] === metric ? ' on' : '') + '" data-a="metric" data-v="' + m[0] + '">' + m[1] + '</button>').join('') + '</div>' +
@@ -1674,8 +1694,8 @@ function renderSheet() {
 }
 
 /* ---------- render ---------- */
-const VIEWS = { engine: vEngine, cycle: vCycle, tdee: vTdee, months: vMonths, month: vMonth, today: vToday, weigh: vWeigh, train: vTrain, templates: vTemplates, editor: vEditor, library: vLibrary, newex: vNewEx, session: vSession, nutrition: vNutrition, addfood: vAddFood, progress: vProgress, bilan: vBilan, analysis: vAnalysis, trophies: vTrophies, body: vBody, settings: vSettings };
-const TAB = { engine: 'train', cycle: 'train', tdee: 'nutrition', months: 'progress', month: 'progress', today: 'today', weigh: 'today', train: 'train', templates: 'train', editor: 'train', library: 'train', newex: 'train', session: 'train', nutrition: 'nutrition', addfood: 'nutrition', progress: 'progress', bilan: 'progress', analysis: 'progress', trophies: 'trophies', body: 'body', settings: 'today' };
+const VIEWS = { history: vHistory, engine: vEngine, cycle: vCycle, tdee: vTdee, months: vMonths, month: vMonth, today: vToday, weigh: vWeigh, train: vTrain, templates: vTemplates, editor: vEditor, library: vLibrary, newex: vNewEx, session: vSession, nutrition: vNutrition, addfood: vAddFood, progress: vProgress, bilan: vBilan, analysis: vAnalysis, trophies: vTrophies, body: vBody, settings: vSettings };
+const TAB = { history: 'progress', engine: 'train', cycle: 'train', tdee: 'nutrition', months: 'progress', month: 'progress', today: 'today', weigh: 'today', train: 'train', templates: 'train', editor: 'train', library: 'train', newex: 'train', session: 'train', nutrition: 'nutrition', addfood: 'nutrition', progress: 'progress', bilan: 'progress', analysis: 'progress', trophies: 'trophies', body: 'body', settings: 'today' };
 function render() {
   FMEMO = {};
   const v = S.ui.view in VIEWS ? S.ui.view : 'today';
@@ -1872,6 +1892,11 @@ const A = {
   ssLink: (d) => { const r = findNode(S.ui.rid).node; const it = r.items[+d.i]; it.ss = !it.ss; save(); render(); toast(it.ss ? 'Exercices ' + (+d.i + 1) + ' et ' + (+d.i + 2) + ' enchaînés' : 'Plus enchaînés'); },
   quitAsk: () => { sheet = { k: 'finish', rpe: sheet ? sheet.rpe : 0, quit: true }; renderSheet(); },
   quitOk: () => { if (NATIVE) try { window.KaiznNative.cancelRest(); } catch (e) { /* ignore */ } S.session = null; sheet = null; go('today'); toast('Séance abandonnée, rien n’a été enregistré'); },
+  hList: () => { S.ui.hlim = 30; S.ui.hOpen = null; S.ui.hDelAsk = null; go('history'); },
+  hOpen: (d) => { S.ui.hOpen = S.ui.hOpen === d.id ? null : d.id; S.ui.hDelAsk = null; save(); render(); },
+  hMore: () => { S.ui.hlim = (S.ui.hlim || 30) + 30; save(); render(); },
+  hDel: (d) => { if (S.ui.hDelAsk !== d.id) { S.ui.hDelAsk = d.id; render(); return; } const i = S.history.findIndex((h) => h.id === d.id); if (i >= 0) S.history.splice(i, 1); S.ui.hDelAsk = null; S.ui.hOpen = null; save(); render(); toast('Séance supprimée'); },
+  hRedo: (d) => { const h = S.history.find((x) => x.id === d.id); if (!h) return; if (S.session) { toast('Termine d’abord ta séance en cours'); return; } const f = h.rid && findNode(h.rid); if (f) { startSession(f.node); return; } startSession({ id: null, name: h.name, items: h.entries.map((e) => { const w = e.sets.filter((x) => x.type !== 'W'); const reps = w.map((x) => x.reps); return { exId: e.exId, sets: w.length || 3, repMin: Math.min.apply(null, reps.concat([8])), repMax: Math.max.apply(null, reps.concat([10])), rest: 120, alts: (exById(e.exId).alts || []).slice(0, 3) }; }) }); },
   exSet: (d) => { const e = S.lib.find((x) => x.id === sheet.id); if (e) { e[d.k] = d.v; save(); render(); } },
   lAltAdd: () => { S.ui.lId = sheet.id; pickFor = 'lalt'; sheet = null; S.ui.view = 'library'; render(); window.scrollTo(0, 0); },
   lAltDel: (d) => { const e = S.lib.find((x) => x.id === sheet.id); if (e && e.alts) { e.alts.splice(+d.k, 1); save(); render(); } },
@@ -1930,6 +1955,7 @@ const CH = {
   sRest: (el) => { const v = parseRest(el.value); if (v == null || v > 900) { toast('Écris le repos en min:s, par ex. 2:30'); render(); return; } S.session.entries[sheet.i].rest = v; save(); render(); },
   libQ: (el) => { S.ui.q = el.value; render(); const i = $('#lib-q'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); },
   nxName: (el) => { newEx.name = el.value; }, nxNote: (el) => { newEx.note = el.value; },
+  hq: (el) => { S.ui.hq = el.value; S.ui.hlim = 30; render(); const i = document.querySelector('[data-ch="hq"]'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); },
   eCmt: (el) => { S.session.entries[+el.dataset.e].cmt = el.value.slice(0, 200); save(); },
   setKg: (el) => { S.session.entries[+el.dataset.e].sets[+el.dataset.s].kg = num(el.value) || ''; save(); },
   setReps: (el) => { S.session.entries[+el.dataset.e].sets[+el.dataset.s].reps = parseInt(el.value, 10) || ''; save(); },
@@ -1976,7 +2002,7 @@ document.addEventListener('pointermove', (ev) => {
 const swEnd = () => { if (!swp) return; const s = swp; swp = null; if (!s.on) return; if (s.dx < -12) swiped = Date.now(); const el = s.el; el.classList.remove('swiping'); el.style.transition = 'transform .18s, opacity .18s'; if (s.dx < -90) { el.style.transform = 'translateX(-110%)'; el.style.opacity = '0'; const d = Object.assign({}, el.dataset); setTimeout(() => swipeDel(d), 170); } else { el.style.transform = ''; el.style.opacity = ''; } };
 document.addEventListener('pointerup', swEnd); document.addEventListener('pointercancel', swEnd);
 document.addEventListener('keydown', (ev) => { if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches('[role="button"][data-a]')) { ev.preventDefault(); ev.target.click(); } if (ev.key === 'Escape' && sheet) { sheet = null; renderSheet(); } });
-document.addEventListener('input', (ev) => { const el = ev.target; const k = el.dataset && el.dataset.ch; if (!k) return; if (['libQ', 'foodQ', 'fqty'].indexOf(k) >= 0) CH[k](el); else if (['setKg', 'setReps', 'nxName', 'nxNote', 'rName', 'itNote', 'eCmt'].indexOf(k) >= 0) CH[k](el); });
+document.addEventListener('input', (ev) => { const el = ev.target; const k = el.dataset && el.dataset.ch; if (!k) return; if (['libQ', 'foodQ', 'fqty', 'hq'].indexOf(k) >= 0) CH[k](el); else if (['setKg', 'setReps', 'nxName', 'nxNote', 'rName', 'itNote', 'eCmt'].indexOf(k) >= 0) CH[k](el); });
 document.addEventListener('change', (ev) => {
   const el = ev.target;
   if (el.dataset && (el.dataset.ch === 'setKg' || el.dataset.ch === 'setReps') && S.session) { CH[el.dataset.ch](el); const x = S.session.entries[+el.dataset.e] && S.session.entries[+el.dataset.e].sets[+el.dataset.s]; if (x && x.done) { const y = window.scrollY; render(); window.scrollTo(0, y); } return; }
@@ -2007,7 +2033,7 @@ window.KZ = { fatigue: (t) => fatigue(t || today()), vol: (a, b) => volMuscles(a
 window.kaiznBack = () => {
   if (sheet) { sheet = null; renderSheet(); return true; }
   const v = S.ui.view; if (['today', 'train', 'nutrition', 'body', 'progress', 'trophies'].indexOf(v) >= 0) { if (v === 'today') return false; go('today'); return true; }
-  const up = { weigh: S.ui.from === 'body' ? 'body' : 'today', templates: 'train', editor: 'train', library: pickFor === 'session' || pickFor === 'salt' ? 'session' : S.ui.rid ? 'editor' : 'train', newex: 'library', session: 'today', addfood: 'nutrition', bilan: 'progress', analysis: 'bilan', months: 'progress', month: 'months', tdee: 'nutrition', cycle: 'templates', engine: 'train', settings: 'today' };
+  const up = { weigh: S.ui.from === 'body' ? 'body' : 'today', templates: 'train', editor: 'train', library: pickFor === 'session' || pickFor === 'salt' ? 'session' : S.ui.rid ? 'editor' : 'train', newex: 'library', session: 'today', addfood: 'nutrition', bilan: 'progress', analysis: 'bilan', months: 'progress', month: 'months', tdee: 'nutrition', cycle: 'templates', engine: 'train', history: 'progress', settings: 'today' };
   go(up[v] || 'today'); return true;
 };
 window.kaiznResume = () => { if (S.prefs.health) try { window.KaiznNative.fetchHealth(14); } catch (e) { /* ignore */ } pushReminders(); if (!sheet && S.ui.view !== 'session') render(); };
