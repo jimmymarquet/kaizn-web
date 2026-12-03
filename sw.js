@@ -1,7 +1,7 @@
 // Offline support: the app opens even with no network at the gym.
 // Pages and app files: network first (to get updates), cache as fallback.
 // Fonts: cache first. Open Food Facts: always network.
-const CACHE = 'kaizn-v30';
+const CACHE = 'kaizn-v31';
 const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {
